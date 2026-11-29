@@ -129,7 +129,7 @@ struct ConversationWebSourcesCard: View {
 
     private func sourceRow(_ source: WebSource) -> some View {
         Button {
-            guard let safeURL = EmberInAppBrowserPolicy.webURL(from: source.url) else { return }
+            guard let safeURL = EmberInAppBrowserPolicy.publicWebURL(from: source.url) else { return }
             if let onOpenURL {
                 onOpenURL(safeURL)
             } else {

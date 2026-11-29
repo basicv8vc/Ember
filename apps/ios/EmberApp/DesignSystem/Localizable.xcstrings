@@ -982,6 +982,24 @@
         "en": { "stringUnit": { "state": "translated", "value": "Execution stopped as requested. No further changes will run; you can start a new task anytime from Chat." } },
         "zh-Hans": { "stringUnit": { "state": "translated", "value": "已按请求停止执行，不会再有后续改动；你可以随时从对话发起新任务。" } }
       }
+    },
+    "browser.blocked_link.title": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Cannot Open Link" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "无法打开链接" } }
+      }
+    },
+    "browser.blocked_link.message": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "For your safety, Ember blocked this link because it uses an unsupported protocol or embedded credentials." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "为了你的安全，Ember 已拦截该链接（使用了不受支持的协议或内嵌账号密码）。" } }
+      }
+    },
+    "browser.blocked_link.ok": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "OK" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "好" } }
+      }
     }
   },
   "version": "1.0"

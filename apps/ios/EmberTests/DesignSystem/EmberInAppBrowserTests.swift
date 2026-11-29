@@ -27,7 +27,36 @@ final class EmberInAppBrowserTests: XCTestCase {
         }
     }
 
-    func testPolicyRejectsEmbeddedCredentialsAndPrivateOrLocalHosts() {
+    func testPolicyRejectsEmbeddedCredentialsWhileAllowingLocalAndPublicWebURLsForChat() {
+        let allowedChatURLs = [
+            "https://example.com/path?q=1",
+            "http://localhost:8787/test",
+            "https://sub.localhost/test",
+            "http://ember.local/info",
+            "http://nas/dashboard",
+            "http://127.0.0.1:8080/admin",
+            "http://192.168.1.1/router",
+            "https://93.184.216.34/article",
+        ]
+
+        for raw in allowedChatURLs {
+            let url = URL(string: raw)!
+            XCTAssertEqual(EmberInAppBrowserPolicy.webURL(from: url), url, "Expected \(raw) to be allowed in chat")
+            XCTAssertEqual(EmberInAppBrowserPolicy.disposition(for: url), .openInAppBrowser(url))
+        }
+
+        let credentialed = [
+            "https://user:pass@example.com/path",
+            "https://token@example.com/path",
+        ]
+        for raw in credentialed {
+            let url = URL(string: raw)!
+            XCTAssertNil(EmberInAppBrowserPolicy.webURL(from: url), "Expected \(raw) to be rejected")
+            XCTAssertEqual(EmberInAppBrowserPolicy.disposition(for: url), .discard)
+        }
+    }
+
+    func testPublicWebURLRejectsEmbeddedCredentialsAndPrivateOrLocalHosts() {
         let rejected = [
             "https://user:pass@example.com/path",
             "https://token@example.com/path",
@@ -49,17 +78,25 @@ final class EmberInAppBrowserTests: XCTestCase {
 
         for raw in rejected {
             let url = URL(string: raw)!
-            XCTAssertNil(EmberInAppBrowserPolicy.webURL(from: url), "Expected \(raw) to be rejected")
+            XCTAssertNil(EmberInAppBrowserPolicy.publicWebURL(from: url), "Expected \(raw) to be rejected")
         }
 
         let publicIPURL = URL(string: "https://93.184.216.34/article")!
-        XCTAssertEqual(EmberInAppBrowserPolicy.webURL(from: publicIPURL), publicIPURL)
+        XCTAssertEqual(EmberInAppBrowserPolicy.publicWebURL(from: publicIPURL), publicIPURL)
     }
 
-    func testOpenURLDispositionDiscardsBlockedWebAndScriptLinksInsteadOfSystemAction() {
+    func testOpenURLDispositionDiscardsCredentialedAndScriptLinksWhileOpeningLocalAndPublicWeb() {
         XCTAssertEqual(
             EmberInAppBrowserPolicy.disposition(for: URL(string: "https://example.com/docs")!),
             .openInAppBrowser(URL(string: "https://example.com/docs")!)
+        )
+        XCTAssertEqual(
+            EmberInAppBrowserPolicy.disposition(for: URL(string: "http://localhost:3000/app")!),
+            .openInAppBrowser(URL(string: "http://localhost:3000/app")!)
+        )
+        XCTAssertEqual(
+            EmberInAppBrowserPolicy.disposition(for: URL(string: "http://192.168.1.1/router")!),
+            .openInAppBrowser(URL(string: "http://192.168.1.1/router")!)
         )
         XCTAssertEqual(
             EmberInAppBrowserPolicy.disposition(for: URL(string: "mailto:hello@example.com")!),
@@ -71,10 +108,7 @@ final class EmberInAppBrowserTests: XCTestCase {
         )
 
         let discarded = [
-            "http://127.0.0.1:8080/admin",
-            "http://localhost:8787/test",
             "https://user:pass@example.com/secret",
-            "http://169.254.169.254/latest",
             "javascript:alert(1)",
             "file:///tmp/test.html",
         ]

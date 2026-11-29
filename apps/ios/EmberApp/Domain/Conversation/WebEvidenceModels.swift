@@ -52,7 +52,7 @@ public struct WebSource: Identifiable, Equatable, Hashable, Sendable {
               !trimmedDomain.isEmpty,
               trimmedDomain.count <= WebEvidenceLimits.maxDomainCharacters,
               url.absoluteString.count <= WebEvidenceLimits.maxURLCharacters,
-              let safeURL = EmberInAppBrowserPolicy.webURL(from: url)
+              let safeURL = EmberInAppBrowserPolicy.publicWebURL(from: url)
         else {
             return nil
         }

@@ -28,9 +28,9 @@ enum EmberInAppBrowserPolicy {
         "tel",
     ]
 
-    /// Routes public HTTP(S) URLs to the in-app Safari sheet, permits safe external utility schemes
-    /// (`mailto:`, `tel:`), and discards unsafe HTTP(S) or script/file URLs so the system never
-    /// launches them outside the app.
+    /// Routes HTTP(S) URLs without embedded credentials to the in-app Safari sheet, permits safe
+    /// external utility schemes (`mailto:`, `tel:`), and discards script/file/credentialed URLs so
+    /// the system never launches them outside the app.
     static func disposition(for url: URL) -> EmberOpenURLDisposition {
         if let webURL = webURL(from: url) {
             return .openInAppBrowser(webURL)
@@ -43,8 +43,10 @@ enum EmberInAppBrowserPolicy {
         return .discard
     }
 
-    /// Only public HTTP(S) URLs without embedded credentials or private/local hosts are safe
-    /// to open in `SFSafariViewController`.
+    /// Validates an HTTP(S) URL for opening in `SFSafariViewController` from chat messages.
+    /// Rejects non-HTTP(S) schemes, empty/malformed hosts, and embedded credentials (`user:pass@`),
+    /// while preserving local/LAN hosts (e.g. `localhost`, `192.168.*`, `.local`) that a user
+    /// intentionally discusses in chat.
     static func webURL(from url: URL) -> URL? {
         guard let scheme = url.scheme?.lowercased(),
               scheme == "https" || scheme == "http",
@@ -54,11 +56,35 @@ enum EmberInAppBrowserPolicy {
               components.user == nil,
               components.password == nil,
               let rawHost = url.host,
-              isPublicWebHost(rawHost)
+              isWellFormedHost(rawHost)
         else {
             return nil
         }
         return url
+    }
+
+    /// Strict public HTTP(S) URL check used by structured `WebEvidence` source cards to mirror
+    /// the backend `WebEvidenceSchema` contract (excludes localhost, private/link-local IPs, and
+    /// `.local` / `.internal` hosts).
+    static func publicWebURL(from url: URL) -> URL? {
+        guard let safeURL = webURL(from: url),
+              let rawHost = safeURL.host,
+              isPublicWebHost(rawHost)
+        else {
+            return nil
+        }
+        return safeURL
+    }
+
+    private static func isWellFormedHost(_ rawHost: String) -> Bool {
+        var host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        while host.hasSuffix(".") {
+            host.removeLast()
+        }
+        return !host.isEmpty &&
+            !host.contains("..") &&
+            host.rangeOfCharacter(from: .whitespacesAndNewlines) == nil &&
+            host.rangeOfCharacter(from: .controlCharacters) == nil
     }
 
     static func displayHost(for url: URL) -> String {
@@ -294,6 +320,7 @@ private struct EmberInAppBrowserSheet: UIViewControllerRepresentable {
 
 private struct EmberInAppBrowserModifier: ViewModifier {
     @State private var presentedURL: IdentifiableBrowserURL?
+    @State private var showingBlockedLinkAlert = false
 
     func body(content: Content) -> some View {
         content
@@ -305,12 +332,21 @@ private struct EmberInAppBrowserModifier: ViewModifier {
                 case .systemAction:
                     return .systemAction
                 case .discard:
+                    showingBlockedLinkAlert = true
                     return .discarded
                 }
             })
             .sheet(item: $presentedURL) { item in
                 EmberInAppBrowserSheet(url: item.url)
                     .ignoresSafeArea()
+            }
+            .alert(
+                String(localized: "browser.blocked_link.title"),
+                isPresented: $showingBlockedLinkAlert
+            ) {
+                Button(String(localized: "browser.blocked_link.ok"), role: .cancel) {}
+            } message: {
+                Text("browser.blocked_link.message")
             }
     }
 }

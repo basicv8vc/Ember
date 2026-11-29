@@ -1,5 +1,7 @@
 import Foundation
+import SafariServices
 import SwiftUI
+import UIKit
 import XCTest
 @testable import Ember
 
@@ -175,5 +177,61 @@ final class EmberInAppBrowserTests: XCTestCase {
         XCTAssertEqual(limited.count, 4)
         XCTAssertEqual(limited.first?.displayHost, "site1.example.com")
         XCTAssertEqual(limited.last?.displayHost, "site4.example.com")
+    }
+
+    @MainActor
+    func testScenePriorityPrefersForegroundActiveOverInactiveAndBackground() {
+        XCTAssertLessThan(
+            EmberInAppBrowserPresenter.scenePriority(for: .foregroundActive),
+            EmberInAppBrowserPresenter.scenePriority(for: .foregroundInactive)
+        )
+        XCTAssertLessThan(
+            EmberInAppBrowserPresenter.scenePriority(for: .foregroundInactive),
+            EmberInAppBrowserPresenter.scenePriority(for: .background)
+        )
+        XCTAssertLessThan(
+            EmberInAppBrowserPresenter.scenePriority(for: .background),
+            EmberInAppBrowserPresenter.scenePriority(for: .unattached)
+        )
+    }
+
+    @MainActor
+    func testPresenterReturnsUnavailableWhenRootIsDetachedOrMissing() {
+        let detached = UIViewController()
+        let url = URL(string: "https://example.com/docs")!
+
+        XCTAssertEqual(
+            EmberInAppBrowserPresenter.presentSafari(url: url, from: detached),
+            .unavailable
+        )
+        XCTAssertEqual(
+            EmberInAppBrowserPresenter.resolveTopPresenter(from: nil as UIViewController?),
+            nil
+        )
+    }
+
+    @MainActor
+    func testPresenterGuardAvoidsDuplicatePresentationOverSafariController() {
+        guard let windowScene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first
+        else {
+            return
+        }
+        let window = UIWindow(windowScene: windowScene)
+        let safariRoot = SFSafariViewController(url: URL(string: "https://example.com")!)
+        window.rootViewController = safariRoot
+        window.makeKeyAndVisible()
+        _ = safariRoot.view
+
+        XCTAssertEqual(
+            EmberInAppBrowserPresenter.presentSafari(
+                url: URL(string: "https://example.com/next")!,
+                from: safariRoot
+            ),
+            .alreadyPresenting
+        )
+
+        window.isHidden = true
     }
 }

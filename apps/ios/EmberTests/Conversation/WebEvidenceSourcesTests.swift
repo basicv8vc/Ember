@@ -424,27 +424,77 @@ final class WebEvidenceSourcesTests: XCTestCase {
         ])
     }
 
-    func testWebSourcesPresentationCollapsesAtThreeAndFormatsAccessibilityLabels() {
-        let sources = (1...5).compactMap { index in
+    func testWebSourcesPresentationBuildsDistinctPreviewDomainsAndAccessibilityLabels() {
+        let sources = [
             WebSource(
-                sourceID: "s-\(index)",
-                index: index,
-                title: "Source Title \(index)",
-                url: URL(string: "https://www.source\(index).example.com/post")!,
-                domain: "www.source\(index).example.com",
-                snippet: "Snippet \(index)",
-                publishedAt: index == 1 ? "2026-11-25T10:00:00Z" : nil,
-                fetched: index % 2 == 1
-            )
-        }
-        XCTAssertEqual(sources.count, 5)
-        XCTAssertTrue(ConversationWebSourcesPresentation.shouldShowExpandToggle(totalCount: sources.count))
-        XCTAssertFalse(ConversationWebSourcesPresentation.shouldShowExpandToggle(totalCount: 3))
+                sourceID: "s-1",
+                index: 1,
+                title: "Source Title 1",
+                url: URL(string: "https://www.source1.example.com/post-a")!,
+                domain: "www.source1.example.com",
+                snippet: "Snippet 1",
+                publishedAt: "2026-11-25T10:00:00Z",
+                fetched: true
+            ),
+            WebSource(
+                sourceID: "s-2",
+                index: 2,
+                title: "Source Title 2",
+                url: URL(string: "https://www.source1.example.com/post-b")!,
+                domain: "www.source1.example.com",
+                snippet: "Snippet 2",
+                publishedAt: nil,
+                fetched: false
+            ),
+            WebSource(
+                sourceID: "s-3",
+                index: 3,
+                title: "Source Title 3",
+                url: URL(string: "https://source2.example.com/post")!,
+                domain: "source2.example.com",
+                snippet: nil,
+                publishedAt: nil,
+                fetched: true
+            ),
+            WebSource(
+                sourceID: "s-4",
+                index: 4,
+                title: "Source Title 4",
+                url: URL(string: "https://source3.example.com/post")!,
+                domain: "source3.example.com",
+                snippet: nil,
+                publishedAt: nil,
+                fetched: false
+            ),
+            WebSource(
+                sourceID: "s-5",
+                index: 5,
+                title: "Source Title 5",
+                url: URL(string: "https://source4.example.com/post")!,
+                domain: "source4.example.com",
+                snippet: nil,
+                publishedAt: nil,
+                fetched: true
+            ),
+        ].compactMap { $0 }
 
-        let collapsed = ConversationWebSourcesPresentation.visibleSources(from: sources, isExpanded: false)
-        let expanded = ConversationWebSourcesPresentation.visibleSources(from: sources, isExpanded: true)
-        XCTAssertEqual(collapsed.map(\.index), [1, 2, 3])
-        XCTAssertEqual(expanded.map(\.index), [1, 2, 3, 4, 5])
+        XCTAssertEqual(sources.count, 5)
+        XCTAssertEqual(
+            ConversationWebSourcesPresentation.previewDomains(from: sources),
+            ["source1.example.com", "source2.example.com", "source3.example.com"]
+        )
+        XCTAssertEqual(
+            ConversationWebSourcesPresentation.domainColorIndex(for: "WWW.SOURCE1.EXAMPLE.COM", paletteCount: 6),
+            ConversationWebSourcesPresentation.domainColorIndex(for: "www.source1.example.com", paletteCount: 6)
+        )
+        XCTAssertNotEqual(
+            ConversationWebSourcesPresentation.triggerTitle(count: 1),
+            ConversationWebSourcesPresentation.triggerTitle(count: 5)
+        )
+        XCTAssertTrue(
+            ConversationWebSourcesPresentation.triggerAccessibilityLabel(count: 5, isPartial: true)
+                .contains(ConversationWebSourcesPresentation.triggerTitle(count: 5))
+        )
 
         let readLabel = ConversationWebSourcesPresentation.rowAccessibilityLabel(for: sources[0])
         XCTAssertTrue(readLabel.contains("Source Title 1"))

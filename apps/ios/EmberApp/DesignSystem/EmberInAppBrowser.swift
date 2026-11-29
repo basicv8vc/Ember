@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 import SafariServices
 import SwiftUI
 
@@ -296,15 +297,104 @@ enum EmberLinkDetector {
     }
 }
 
-private struct IdentifiableBrowserURL: Identifiable {
-    let id = UUID()
-    let url: URL
+enum EmberInAppBrowserPresentationResult: Equatable, Sendable {
+    case presented
+    case alreadyPresenting
+    case deferredToTransition
+    case unavailable
 }
 
-private struct EmberInAppBrowserSheet: UIViewControllerRepresentable {
-    let url: URL
+@MainActor
+enum EmberInAppBrowserPresenter {
+    private static let logger = Logger(subsystem: "com.basicv8vc.ember", category: "InAppBrowser")
 
-    func makeUIViewController(context: Context) -> SFSafariViewController {
+    static func scenePriority(for state: UIScene.ActivationState) -> Int {
+        switch state {
+        case .foregroundActive:
+            return 0
+        case .foregroundInactive:
+            return 1
+        case .background:
+            return 2
+        case .unattached:
+            return 3
+        @unknown default:
+            return 4
+        }
+    }
+
+    static func selectRootViewController(from scenes: [UIWindowScene]) -> UIViewController? {
+        let prioritizedScenes = scenes.sorted {
+            scenePriority(for: $0.activationState) < scenePriority(for: $1.activationState)
+        }
+        for scene in prioritizedScenes {
+            if let keyRoot = scene.windows.first(where: { $0.isKeyWindow && !$0.isHidden && $0.rootViewController != nil })?.rootViewController {
+                return keyRoot
+            }
+            if let normalRoot = scene.windows.first(where: { !$0.isHidden && $0.windowLevel == .normal && $0.rootViewController != nil })?.rootViewController {
+                return normalRoot
+            }
+            if let anyRoot = scene.windows.first(where: { $0.rootViewController != nil })?.rootViewController {
+                return anyRoot
+            }
+        }
+        return nil
+    }
+
+    static func resolveTopPresenter(from root: UIViewController?) -> UIViewController? {
+        var current = root
+        while let presented = current?.presentedViewController, !presented.isBeingDismissed {
+            current = presented
+        }
+        return current
+    }
+
+    @discardableResult
+    static func presentSafari(
+        url: URL,
+        from rootOverride: UIViewController? = nil,
+        onDeferredFailure: (@MainActor () -> Void)? = nil
+    ) -> EmberInAppBrowserPresentationResult {
+        let windowScenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let root = rootOverride ?? selectRootViewController(from: windowScenes)
+        guard let top = resolveTopPresenter(from: root),
+              !top.isBeingDismissed,
+              top.viewIfLoaded?.window != nil
+        else {
+            logger.error("Unable to resolve an active window presenter for in-app Safari")
+            return .unavailable
+        }
+
+        if top is SFSafariViewController {
+            return .alreadyPresenting
+        }
+
+        if let dismissing = top.presentedViewController {
+            guard let coordinator = dismissing.transitionCoordinator else {
+                logger.error("Presenter is busy dismissing without a transition coordinator")
+                return .unavailable
+            }
+            coordinator.animate(alongsideTransition: nil) { _ in
+                Task { @MainActor in
+                    guard top.presentedViewController == nil,
+                          !top.isBeingDismissed,
+                          top.viewIfLoaded?.window != nil
+                    else {
+                        logger.error("Deferred in-app Safari presentation failed after dismissal")
+                        onDeferredFailure?()
+                        return
+                    }
+                    top.present(makeSafariViewController(url: url), animated: true)
+                }
+            }
+            return .deferredToTransition
+        }
+
+        top.present(makeSafariViewController(url: url), animated: true)
+        return .presented
+    }
+
+    private static func makeSafariViewController(url: URL) -> SFSafariViewController {
         let configuration = SFSafariViewController.Configuration()
         configuration.entersReaderIfAvailable = false
         configuration.barCollapsingEnabled = true
@@ -314,21 +404,26 @@ private struct EmberInAppBrowserSheet: UIViewControllerRepresentable {
         controller.dismissButtonStyle = .close
         return controller
     }
-
-    func updateUIViewController(_ uiViewController: SFSafariViewController, context: Context) {}
 }
 
 private struct EmberInAppBrowserModifier: ViewModifier {
-    @State private var presentedURL: IdentifiableBrowserURL?
     @State private var showingBlockedLinkAlert = false
+    @State private var showingOpenFailedAlert = false
 
     func body(content: Content) -> some View {
         content
             .environment(\.openURL, OpenURLAction { url in
                 switch EmberInAppBrowserPolicy.disposition(for: url) {
                 case .openInAppBrowser(let webURL):
-                    presentedURL = IdentifiableBrowserURL(url: webURL)
-                    return .handled
+                    let outcome = EmberInAppBrowserPresenter.presentSafari(url: webURL) {
+                        showingOpenFailedAlert = true
+                    }
+                    switch outcome {
+                    case .presented, .alreadyPresenting, .deferredToTransition:
+                        return .handled
+                    case .unavailable:
+                        return .systemAction
+                    }
                 case .systemAction:
                     return .systemAction
                 case .discard:
@@ -336,10 +431,6 @@ private struct EmberInAppBrowserModifier: ViewModifier {
                     return .discarded
                 }
             })
-            .sheet(item: $presentedURL) { item in
-                EmberInAppBrowserSheet(url: item.url)
-                    .ignoresSafeArea()
-            }
             .alert(
                 String(localized: "browser.blocked_link.title"),
                 isPresented: $showingBlockedLinkAlert
@@ -347,6 +438,14 @@ private struct EmberInAppBrowserModifier: ViewModifier {
                 Button(String(localized: "browser.blocked_link.ok"), role: .cancel) {}
             } message: {
                 Text("browser.blocked_link.message")
+            }
+            .alert(
+                String(localized: "browser.open_failed.title"),
+                isPresented: $showingOpenFailedAlert
+            ) {
+                Button(String(localized: "browser.blocked_link.ok"), role: .cancel) {}
+            } message: {
+                Text("browser.open_failed.message")
             }
     }
 }

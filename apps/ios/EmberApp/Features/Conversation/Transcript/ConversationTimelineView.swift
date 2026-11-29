@@ -23,6 +23,7 @@ struct ConversationTimelineView: View {
     @State private var scrollRequest: TimelineScrollRequest?
     @State private var pendingDynamicTypeChange = false
     @State private var programmaticScrollResetTask: Task<Void, Never>?
+    @State private var presentedWebSources: PresentedWebSourcesSheetItem?
 
     private let bottomAnchor = "conversation-timeline-bottom"
     private let scrollCoordinateSpace = "conversation-timeline-scroll-space"
@@ -44,7 +45,7 @@ struct ConversationTimelineView: View {
             ZStack(alignment: .bottom) {
                 ScrollView {
                     VStack(spacing: 0) {
-                        LazyVStack(alignment: .leading, spacing: 18) {
+                        VStack(alignment: .leading, spacing: 18) {
                             if state.isLoading && state.timeline.isEmpty {
                                 ProgressView()
                                     .frame(maxWidth: .infinity)
@@ -57,21 +58,26 @@ struct ConversationTimelineView: View {
                                 )
                             }
 
-                            let timestampDividerIDs = ConversationTimelineTimestampGrouping.dividerEntryIDs(
-                                for: state.timeline
-                            )
-                            ForEach(state.timeline) { entry in
-                                VStack(alignment: .leading, spacing: 8) {
-                                    if timestampDividerIDs.contains(entry.id),
-                                       let timestamp = entry.timelineTimestamp {
-                                        Text(ConversationTimelineTimestampGrouping.formattedDivider(for: timestamp))
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                            .frame(maxWidth: .infinity, alignment: .center)
-                                            .padding(.top, 4)
-                                            .accessibilityIdentifier("conversation-timestamp-divider")
+                            if !state.timeline.isEmpty {
+                                let timestampDividerIDs = ConversationTimelineTimestampGrouping.dividerEntryIDs(
+                                    for: state.timeline
+                                )
+                                LazyVStack(alignment: .leading, spacing: 0) {
+                                    ForEach(Array(state.timeline.enumerated()), id: \.element.id) { index, entry in
+                                        VStack(alignment: .leading, spacing: 8) {
+                                            if timestampDividerIDs.contains(entry.id),
+                                               let timestamp = entry.timelineTimestamp {
+                                                Text(ConversationTimelineTimestampGrouping.formattedDivider(for: timestamp))
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.secondary)
+                                                    .frame(maxWidth: .infinity, alignment: .center)
+                                                    .padding(.top, 4)
+                                                    .accessibilityIdentifier("conversation-timestamp-divider")
+                                            }
+                                            timelineRow(entry)
+                                        }
+                                        .padding(.top, timelineRowTopSpacing(at: index, entry: entry))
                                     }
-                                    timelineRow(entry)
                                 }
                             }
 
@@ -142,6 +148,15 @@ struct ConversationTimelineView: View {
                 reduceMotion ? nil : .easeOut(duration: 0.2),
                 value: showsJumpToLatest
             )
+            .environment(\.presentWebSourcesSheet) { evidence in
+                presentedWebSources = PresentedWebSourcesSheetItem(evidence: evidence)
+            }
+            .sheet(item: $presentedWebSources) { item in
+                ConversationWebSourcesSheet(evidence: item.evidence)
+                    .emberInAppBrowser()
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
             .onAppear {
                 let directive = scrollState.handleAppear(hasContent: hasTimelineContent)
                 if directive != .none {
@@ -265,6 +280,14 @@ struct ConversationTimelineView: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel(Text(verbatim: content.accessibilityLabel))
         }
+    }
+
+    private func timelineRowTopSpacing(at index: Int, entry: ConversationTimelineEntry) -> CGFloat {
+        guard index > 0 else { return 0 }
+        if entry.id.hasPrefix("conversation-web-sources-") {
+            return 6
+        }
+        return 18
     }
 }
 

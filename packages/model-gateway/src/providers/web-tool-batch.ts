@@ -15,6 +15,7 @@ import {
 } from '../web-search.js';
 import {
   WEB_FETCH_TOOL_NAME,
+  WEB_SEARCH_TOOL_NAME,
   estimateProviderMessagesInputTokens,
   formatWebFetchPolicyRefusal,
   formatWebSearchPrivacyRefusal,
@@ -25,8 +26,87 @@ import {
   type ProviderChatMessage,
 } from './shared.js';
 
-export const WEB_SEARCH_MIN_FOLLOW_UP_TOOL_TOKENS = 512;
-export const WEB_SEARCH_MAX_TOOL_TOKENS_PER_ROUND = 2_000;
+export const WEB_SEARCH_MIN_FOLLOW_UP_TOOL_TOKENS = 256;
+export const WEB_SEARCH_MAX_TOOL_TOKENS_PER_ROUND = 1_500;
+const DISALLOWED_WEB_TOOL_NOTICE =
+  'Web search/fetch limit reached for this turn. Answer the user directly now using only the conversation context and web sources already retrieved above.';
+
+export interface DisallowedWebToolCallLike {
+  readonly id?: string | undefined;
+  readonly type: string;
+  readonly function: { readonly name: string; readonly arguments: string };
+}
+
+/**
+ * Returns true when every tool call in a provider response targets `web_search` or `web_fetch`.
+ */
+export function isWebOnlyToolCalls(
+  toolCalls: readonly DisallowedWebToolCallLike[] | undefined,
+): toolCalls is readonly DisallowedWebToolCallLike[] {
+  return (
+    toolCalls !== undefined &&
+    toolCalls.length > 0 &&
+    toolCalls.every(
+      (call) =>
+        call.type === 'function' &&
+        (call.function.name === WEB_SEARCH_TOOL_NAME || call.function.name === WEB_FETCH_TOOL_NAME),
+    )
+  );
+}
+
+/**
+ * Appends matched synthetic tool-limit notices after a disallowed web tool call when a search
+ * round is no longer permitted, and checks whether a final no-tools synthesis pass still fits
+ * the turn's token and micro-USD budget caps.
+ */
+export function prepareDisallowedWebToolFinalMessages(params: {
+  readonly messages: ProviderChatMessage[];
+  readonly assistantContent: string | null;
+  readonly toolCalls: readonly DisallowedWebToolCallLike[];
+  readonly round: number;
+  readonly finalTools: readonly unknown[];
+  readonly rate: ModelRateRow;
+  readonly maxOutputTokens: number;
+  readonly remainingBudgetMicroUsd: number;
+}):
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: 'input_tokens_over_cap' | 'budget_exhausted' } {
+  const normalized = params.toolCalls.map((call, idx) => ({
+    id: call.id ?? `web_disallowed_${params.round}_${idx}`,
+    type: 'function' as const,
+    function: {
+      name: call.function.name,
+      arguments: call.function.arguments,
+    },
+  }));
+
+  params.messages.push({
+    role: 'assistant',
+    content: params.assistantContent,
+    tool_calls: normalized,
+  });
+  for (const call of normalized) {
+    params.messages.push({
+      role: 'tool',
+      tool_call_id: call.id,
+      content: DISALLOWED_WEB_TOOL_NOTICE,
+    });
+  }
+
+  const finalInputTokens = estimateProviderMessagesInputTokens(params.messages, params.finalTools);
+  if (finalInputTokens > MODEL_LIMITS.maxInputTokens) {
+    return { ok: false, reason: 'input_tokens_over_cap' };
+  }
+  const finalWorstCaseCost = estimateCostMicroUsd(
+    params.rate,
+    finalInputTokens,
+    params.maxOutputTokens,
+  );
+  if (finalWorstCaseCost > params.remainingBudgetMicroUsd) {
+    return { ok: false, reason: 'budget_exhausted' };
+  }
+  return { ok: true };
+}
 
 /**
  * Checks before issuing a model round whether advertising `web_search`/`web_fetch` still leaves

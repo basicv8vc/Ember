@@ -1123,9 +1123,9 @@ describe('Exa web_fetch', () => {
                 finish_reason: 'tool_calls',
               },
             ],
-            // Consumes 1,600 micro-USD leaving 2,600 micro-USD under a 4,200 cap:
-            // enough for final answer + evidence, too tight for another search + 512-token follow-up.
-            usage: { prompt_tokens: 4_000, completion_tokens: 473 },
+            // Consumes 2,411 micro-USD leaving 1,789 micro-USD under a 4,200 cap:
+            // enough for final answer + evidence, too tight for another search + 256-token follow-up.
+            usage: { prompt_tokens: 7_000, completion_tokens: 473 },
           }),
         );
       }
@@ -1190,5 +1190,138 @@ describe('Exa web_fetch', () => {
     const toolMessages = payloads[1]!.messages.filter((m) => m.role === 'tool');
     expect(toolMessages).toHaveLength(1);
     expect((toolMessages[0]!.content ?? '').length).toBeLessThanOrEqual(8_100);
+  });
+
+  it('recovers with tool_choice none when model still emits web_fetch after search rounds are disallowed', async () => {
+    const rate = findRateRow(MODEL_RATE_ROWS, 'deepseek', 'deepseek-chat');
+    expect(rate).not.toBeNull();
+
+    const sentToolChoices: Array<string | undefined> = [];
+    let step = 0;
+    const fetchImpl: FetchLike = (_url, init) => {
+      const body = JSON.parse(init.body ?? '{}') as { tool_choice?: string };
+      sentToolChoices.push(body.tool_choice);
+      step += 1;
+      if (step === 1) {
+        return Promise.resolve(
+          jsonResponse(200, {
+            model: 'deepseek-chat',
+            choices: [
+              {
+                message: {
+                  role: 'assistant',
+                  content: '',
+                  tool_calls: [
+                    {
+                      id: 'call_r0_search',
+                      type: 'function',
+                      function: {
+                        name: WEB_SEARCH_TOOL_NAME,
+                        arguments: JSON.stringify({ query: 'Cloudflare Workers release notes' }),
+                      },
+                    },
+                  ],
+                },
+                finish_reason: 'tool_calls',
+              },
+            ],
+            usage: { prompt_tokens: 7_200, completion_tokens: 473 },
+          }),
+        );
+      }
+      if (step === 2) {
+        // Model still hallucinates a web_fetch call even though canSearchThisRound=false & tool_choice=none.
+        return Promise.resolve(
+          jsonResponse(200, {
+            model: 'deepseek-chat',
+            choices: [
+              {
+                message: {
+                  role: 'assistant',
+                  content: '',
+                  tool_calls: [
+                    {
+                      id: 'call_r1_fetch_disallowed',
+                      type: 'function',
+                      function: {
+                        name: WEB_FETCH_TOOL_NAME,
+                        arguments: JSON.stringify({ url: 'https://blog.cloudflare.com/post-1' }),
+                      },
+                    },
+                  ],
+                },
+                finish_reason: 'tool_calls',
+              },
+            ],
+            usage: { prompt_tokens: 2_400, completion_tokens: 30 },
+          }),
+        );
+      }
+      return Promise.resolve(
+        jsonResponse(200, {
+          model: 'deepseek-chat',
+          choices: [
+            {
+              message: {
+                role: 'assistant',
+                content: 'Based on the search results, Cloudflare Workers updated recently.',
+              },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: { prompt_tokens: 2_500, completion_tokens: 60 },
+        }),
+      );
+    };
+
+    let fetchPageCalls = 0;
+    const webSearch: WebSearchPort = {
+      search: (req) =>
+        Promise.resolve({
+          query: req.query,
+          results: [
+            {
+              title: 'Workers Release Notes',
+              url: 'https://blog.cloudflare.com/post-1',
+              snippets: ['Workers runtime updates shipped this week.'],
+            },
+          ],
+        }),
+      fetchPage: () => {
+        fetchPageCalls += 1;
+        return Promise.resolve({
+          url: 'https://blog.cloudflare.com/post-1',
+          title: 'Workers Release Notes',
+          content: 'Should not be called',
+        });
+      },
+    };
+
+    const gateway = new DeepSeekModelGateway({
+      apiKey: 'sk-deepseek-test',
+      modelId: 'deepseek-chat',
+      rate: rate!,
+      isAuthorized: () => true,
+      fetchImpl,
+      webSearch,
+    });
+
+    const result = await gateway.generateConversationTurn(
+      {
+        conversationId: '00000000-0000-4000-8000-000000000001',
+        turnId: '00000000-0000-4000-8000-000000000011',
+        context: [{ role: 'user', text: 'Check Cloudflare Workers updates.' }],
+        enableWebSearchTool: true,
+        maxOutputTokens: 512,
+        maxCostMicroUsd: 4_200,
+      },
+      new AbortController().signal,
+    );
+
+    expect(step).toBe(3);
+    expect(fetchPageCalls).toBe(0);
+    expect(sentToolChoices).toEqual(['auto', 'none', 'none']);
+    expect(result.output.kind).toBe('reply');
+    expect(result.output.webEvidence?.sources).toHaveLength(1);
   });
 });

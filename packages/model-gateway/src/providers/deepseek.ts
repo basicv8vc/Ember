@@ -16,8 +16,6 @@ import type {
 import { statusToFailureCode, type FetchLike, type FetchResponseLike } from './openai.js';
 import {
   PYTHON_AGENT_TOOLS,
-  WEB_FETCH_TOOL_NAME,
-  WEB_SEARCH_TOOL_NAME,
   assertAuthorizedBeforeFetch,
   buildConversationTurnMessages,
   buildNotesExtractionMessages,
@@ -37,6 +35,8 @@ import {
   canAffordWebSearchRound,
   computeWebToolBatchTokenBudget,
   executeWebToolCallBatch,
+  isWebOnlyToolCalls,
+  prepareDisallowedWebToolFinalMessages,
 } from './web-tool-batch.js';
 
 export const DEEPSEEK_ORIGIN = 'https://api.deepseek.com';
@@ -252,41 +252,39 @@ export class DeepSeekModelGateway implements ModelGateway {
       const body = this.#serializePayload({
         messages,
         maxTokens,
-        ...(tools.length > 0 ? { tools } : {}),
+        ...(tools.length > 0
+          ? {
+              tools,
+              toolChoice: !canSearchThisRound && totalSearchCalls > 0 ? 'none' : 'auto',
+            }
+          : {}),
       });
 
       const step = await this.#requestRawCompletion(body, signal);
-      if (step.usage === null) {
-        sawMissingUsage = true;
-        spentMicroUsd += roundWorstCaseCost;
-      } else {
-        spentMicroUsd += step.usage.costMicroUsd;
-        if (!sawMissingUsage) {
-          accumulatedUsage =
-            accumulatedUsage === null
-              ? step.usage
-              : Object.freeze({
-                  inputTokens: accumulatedUsage.inputTokens + step.usage.inputTokens,
-                  outputTokens: accumulatedUsage.outputTokens + step.usage.outputTokens,
-                  costMicroUsd: accumulatedUsage.costMicroUsd + step.usage.costMicroUsd,
-                  rateVersion: step.usage.rateVersion,
-                });
+      const recordUsage = (stepUsage: ModelUsage | null, fallbackCost: number) => {
+        if (stepUsage === null) {
+          sawMissingUsage = true;
+          spentMicroUsd += fallbackCost;
+        } else {
+          spentMicroUsd += stepUsage.costMicroUsd;
+          if (!sawMissingUsage) {
+            accumulatedUsage =
+              accumulatedUsage === null
+                ? stepUsage
+                : Object.freeze({
+                    inputTokens: accumulatedUsage.inputTokens + stepUsage.inputTokens,
+                    outputTokens: accumulatedUsage.outputTokens + stepUsage.outputTokens,
+                    costMicroUsd: accumulatedUsage.costMicroUsd + stepUsage.costMicroUsd,
+                    rateVersion: stepUsage.rateVersion,
+                  });
+          }
         }
-      }
+      };
+      recordUsage(step.usage, roundWorstCaseCost);
 
       const toolCalls = step.choice.message.tool_calls;
-      const isWebSearchBatch =
-        canSearchThisRound &&
-        toolCalls !== undefined &&
-        toolCalls.length > 0 &&
-        toolCalls.every(
-          (call) =>
-            call.type === 'function' &&
-            (call.function.name === WEB_SEARCH_TOOL_NAME ||
-              call.function.name === WEB_FETCH_TOOL_NAME),
-        );
 
-      if (isWebSearchBatch && toolCalls !== undefined) {
+      if (canSearchThisRound && isWebOnlyToolCalls(toolCalls)) {
         const allowedCallsThisRound = Math.min(
           WEB_SEARCH_LIMITS.maxCallsPerRound,
           WEB_SEARCH_LIMITS.maxCallsPerTurn - totalSearchCalls,
@@ -360,6 +358,52 @@ export class DeepSeekModelGateway implements ModelGateway {
         }
 
         continue;
+      }
+
+      if (!canSearchThisRound && isWebOnlyToolCalls(toolCalls)) {
+        const preparedFinal = prepareDisallowedWebToolFinalMessages({
+          messages,
+          assistantContent:
+            typeof step.choice.message.content === 'string' ? step.choice.message.content : '',
+          toolCalls,
+          round,
+          finalTools,
+          rate: this.#rate,
+          maxOutputTokens: maxTokens,
+          remainingBudgetMicroUsd: budgetCapMicroUsd - spentMicroUsd,
+        });
+        if (!preparedFinal.ok) {
+          console.log(
+            JSON.stringify({
+              event: 'v2.deepseek.invalid_output',
+              stage: `disallowed_web_tool_${preparedFinal.reason}`,
+              round,
+              spentMicroUsd,
+              budgetCapMicroUsd,
+            }),
+          );
+          throw new ModelGatewayFailure('model_invalid_output');
+        }
+        const finalBody = this.#serializePayload({
+          messages,
+          maxTokens,
+          ...(finalTools.length > 0 ? { tools: finalTools, toolChoice: 'none' } : {}),
+        });
+        const finalStep = await this.#requestRawCompletion(finalBody, signal);
+        const finalInputTokens = estimateProviderMessagesInputTokens(messages, finalTools);
+        recordUsage(finalStep.usage, estimateCostMicroUsd(this.#rate, finalInputTokens, maxTokens));
+        const finalOutput = parseConversationTurnChoice(finalStep.choice, {
+          allowDelegation,
+          allowSavePersonalMemory,
+          allowCreateProactiveSchedule,
+        });
+        const webEvidence = evidenceCollector.build();
+        return Object.freeze({
+          output: webEvidence !== undefined ? { ...finalOutput, webEvidence } : finalOutput,
+          usage: sawMissingUsage ? null : accumulatedUsage,
+          modelLabel: this.modelLabel,
+          simulated: false as const,
+        });
       }
 
       let parsedOutput: ConversationTurnOutput;
@@ -440,13 +484,16 @@ export class DeepSeekModelGateway implements ModelGateway {
     readonly messages: readonly ProviderChatMessage[];
     readonly maxTokens: number;
     readonly tools?: readonly unknown[];
+    readonly toolChoice?: 'auto' | 'none';
   }): string {
     return JSON.stringify({
       model: this.#modelId,
       messages: params.messages,
       max_tokens: params.maxTokens,
       stream: false,
-      ...(params.tools !== undefined ? { tools: params.tools, tool_choice: 'auto' } : {}),
+      ...(params.tools !== undefined
+        ? { tools: params.tools, tool_choice: params.toolChoice ?? 'auto' }
+        : {}),
     });
   }
 

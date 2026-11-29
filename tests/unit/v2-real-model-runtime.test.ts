@@ -2781,4 +2781,173 @@ describe('V2 real model runtime & sandbox capability decoupling', () => {
       },
     ]);
   });
+
+  it('aligns web-search attemptTimeoutMs (55s) with interactive webSearchProviderIdleMs (60s)', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = createInMemoryHarness();
+      const baseClock = new Date('2026-11-26T12:00:00Z').getTime();
+      vi.setSystemTime(baseClock);
+
+      const envWithExa: V2ModelRuntimeEnv = {
+        ...baseRealEnv(),
+        EMBER_MODEL_PROVIDER: 'deepseek',
+        EMBER_MODEL_ID: 'deepseek-chat',
+        EMBER_MODEL_API_KEY: 'sk-deepseek-test-key-1234567890',
+        EXA_API_KEY: 'exa-test-key-123456',
+      };
+
+      // 1. Default timeout when EXA_API_KEY is configured aligns at 55s (> old 20s/30s cutoffs).
+      const runtime = resolveV2ModelRuntime(envWithExa, {
+        now: () => new Date(baseClock),
+        fetchImpl: (_url, init) =>
+          new Promise((resolve, reject) => {
+            init.signal.addEventListener(
+              'abort',
+              () => reject(new DOMException('Aborted', 'AbortError')),
+              { once: true },
+            );
+            setTimeout(
+              () =>
+                resolve({
+                  status: 200,
+                  ok: true,
+                  json: () =>
+                    Promise.resolve({
+                      model: 'deepseek-chat',
+                      choices: [
+                        {
+                          message: { role: 'assistant', content: 'Completed after 42s.' },
+                          finish_reason: 'stop',
+                        },
+                      ],
+                      usage: { prompt_tokens: 150, completion_tokens: 25 },
+                    }),
+                }),
+              42_000,
+            );
+          }),
+      });
+      expect(runtime.attemptTimeoutMs).toBe(55_000);
+      expect(runtime.gateway.webSearchEnabled).toBe(true);
+
+      const preparedOk = await h.core.prepareTurn({
+        scope: {
+          tenantId: TENANT_A,
+          principalId: PRINCIPAL_A,
+          agentId: AGENT_A,
+          policyVersion: 1,
+          requestId: randomUUID(),
+        },
+        conversationId: CONVERSATION_A,
+        request: {
+          client_submission_id: randomUUID(),
+          text: 'Search slow web turn',
+          transcript_epoch: 0,
+        },
+        workerId: 'worker-ws-42s',
+        leaseMs: 45_000,
+        interactiveDeadlineMs: 120_000,
+        turnDeadlineMs: 600_000,
+        executionMode: 'fast_interactive',
+        modelReservation: runtime.getTurnReservation(),
+      });
+      if (preparedOk.kind !== 'prepared') throw new Error('expected prepared');
+
+      const execOk = executeInteractive({
+        rpc: h.core,
+        gateway: runtime.gateway,
+        reportObservedUsage: (req) => h.core.turnService.recordTurnUsage(req),
+        expectedSimulated: runtime.simulated,
+        preflightRate: runtime.rate,
+        prepared: preparedOk,
+        scope: { tenantId: TENANT_A, agentId: AGENT_A },
+        conversationId: CONVERSATION_A,
+        workerId: 'worker-ws-42s',
+        signal: new AbortController().signal,
+        emit: () => undefined,
+      });
+
+      await vi.advanceTimersByTimeAsync(42_500);
+      await execOk;
+
+      const completedTurn = await h.core.getTurn({
+        tenantId: TENANT_A,
+        agentId: AGENT_A,
+        conversationId: CONVERSATION_A,
+        turnId: preparedOk.turnId,
+      });
+      expect(completedTurn?.status).toBe('completed');
+
+      // 2. When a web-search call exceeds 55s, the attempt timeout cleanly settles model_timeout
+      // before interactive-executor's 60s webSearchProviderIdleMs fires.
+      const slowRuntime = resolveV2ModelRuntime(envWithExa, {
+        now: () => new Date(baseClock + 43_000),
+        fetchImpl: (_url, init) =>
+          new Promise((_resolve, reject) => {
+            init.signal.addEventListener(
+              'abort',
+              () => reject(new DOMException('Aborted', 'AbortError')),
+              { once: true },
+            );
+          }),
+      });
+      const preparedSlow = await h.core.prepareTurn({
+        scope: {
+          tenantId: TENANT_A,
+          principalId: PRINCIPAL_A,
+          agentId: AGENT_A,
+          policyVersion: 1,
+          requestId: randomUUID(),
+        },
+        conversationId: CONVERSATION_A,
+        request: {
+          client_submission_id: randomUUID(),
+          text: 'Search hung web turn',
+          transcript_epoch: 0,
+        },
+        workerId: 'worker-ws-hung',
+        leaseMs: 45_000,
+        interactiveDeadlineMs: 120_000,
+        turnDeadlineMs: 600_000,
+        executionMode: 'fast_interactive',
+        modelReservation: slowRuntime.getTurnReservation(),
+      });
+      if (preparedSlow.kind !== 'prepared') throw new Error('expected prepared');
+
+      const execSlow = executeInteractive({
+        rpc: h.core,
+        gateway: slowRuntime.gateway,
+        reportObservedUsage: (req) => h.core.turnService.recordTurnUsage(req),
+        expectedSimulated: slowRuntime.simulated,
+        preflightRate: slowRuntime.rate,
+        prepared: preparedSlow,
+        scope: { tenantId: TENANT_A, agentId: AGENT_A },
+        conversationId: CONVERSATION_A,
+        workerId: 'worker-ws-hung',
+        signal: new AbortController().signal,
+        emit: () => undefined,
+      });
+
+      await vi.advanceTimersByTimeAsync(56_000);
+      await execSlow;
+
+      const failedTurn = await h.core.getTurn({
+        tenantId: TENANT_A,
+        agentId: AGENT_A,
+        conversationId: CONVERSATION_A,
+        turnId: preparedSlow.turnId,
+      });
+      expect(failedTurn?.status).toBe('failed');
+      const slowAttempt = h.headDb
+        .prepare('SELECT state, outcome_code FROM model_attempts WHERE subject_id = ?')
+        .get(preparedSlow.turnId) as { state: string; outcome_code: string };
+      expect(slowAttempt).toEqual({
+        state: 'unknown_billed',
+        outcome_code: 'model_timeout',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

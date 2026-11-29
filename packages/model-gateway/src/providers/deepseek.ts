@@ -16,8 +16,6 @@ import type {
 import { statusToFailureCode, type FetchLike, type FetchResponseLike } from './openai.js';
 import {
   PYTHON_AGENT_TOOLS,
-  WEB_FETCH_TOOL_NAME,
-  WEB_SEARCH_TOOL_NAME,
   assertAuthorizedBeforeFetch,
   buildConversationTurnMessages,
   buildNotesExtractionMessages,
@@ -26,7 +24,6 @@ import {
   estimateProviderMessagesInputTokens,
   extractLatestUserMessageText,
   getConversationTools,
-  maxInputTokensForRemainingCost,
   parseConversationTurnChoice,
   parseNotesActionItemsChoice,
   parsePythonAgentStepChoice,
@@ -34,7 +31,14 @@ import {
 } from './shared.js';
 import { WebEvidenceCollector } from '../web-evidence.js';
 import { WEB_SEARCH_LIMITS, type WebSearchPort } from '../web-search.js';
-import { executeWebToolCallBatch } from './web-tool-batch.js';
+import {
+  canAffordWebSearchRound,
+  computeWebToolBatchTokenBudget,
+  createWebSearchTurnAccumulator,
+  executeWebToolCallBatch,
+  isWebOnlyToolCalls,
+  prepareDisallowedWebToolFinalMessages,
+} from './web-tool-batch.js';
 
 export const DEEPSEEK_ORIGIN = 'https://api.deepseek.com';
 export const DEEPSEEK_CHAT_COMPLETIONS_PATH = '/chat/completions';
@@ -179,10 +183,11 @@ export class DeepSeekModelGateway implements ModelGateway {
       latestUserMessageText,
     };
     const evidenceCollector = new WebEvidenceCollector(input.turnId);
-
-    let accumulatedUsage: ModelUsage | null = null;
-    let sawMissingUsage = false;
-    let spentMicroUsd = 0;
+    const turnTracker = createWebSearchTurnAccumulator({
+      providerTag: 'deepseek',
+      modelLabel: this.modelLabel,
+      evidenceCollector,
+    });
     let totalSearchCalls = 0;
 
     for (let round = 0; round <= WEB_SEARCH_LIMITS.maxRoundsPerTurn; round += 1) {
@@ -199,27 +204,17 @@ export class DeepSeekModelGateway implements ModelGateway {
         allowWebSearch: false,
       });
 
-      const remainingSearchCalls = WEB_SEARCH_LIMITS.maxCallsPerTurn - totalSearchCalls;
-      let canSearchThisRound =
-        round < WEB_SEARCH_LIMITS.maxRoundsPerTurn && remainingSearchCalls > 0;
-      if (canSearchThisRound) {
-        const searchRoundInputTokens = estimateProviderMessagesInputTokens(messages, searchTools);
-        const searchRoundWorstCaseCost = estimateCostMicroUsd(
-          this.#rate,
-          searchRoundInputTokens,
-          maxTokens,
-        );
-        const minFollowUpInputTokens =
-          estimateProviderMessagesInputTokens(messages, finalTools) + 64;
-        const minFollowUpCost = estimateCostMicroUsd(this.#rate, minFollowUpInputTokens, maxTokens);
-        if (
-          searchRoundInputTokens > MODEL_LIMITS.maxInputTokens ||
-          minFollowUpInputTokens > MODEL_LIMITS.maxInputTokens ||
-          spentMicroUsd + searchRoundWorstCaseCost + minFollowUpCost > budgetCapMicroUsd
-        ) {
-          canSearchThisRound = false;
-        }
-      }
+      const canSearchThisRound = canAffordWebSearchRound({
+        round,
+        totalSearchCalls,
+        messages,
+        searchTools,
+        finalTools,
+        rate: this.#rate,
+        maxOutputTokens: maxTokens,
+        spentMicroUsd: turnTracker.spentMicroUsd(),
+        budgetCapMicroUsd,
+      });
 
       const tools = canSearchThisRound ? searchTools : finalTools;
       const roundInputTokens = estimateProviderMessagesInputTokens(messages, tools);
@@ -229,9 +224,18 @@ export class DeepSeekModelGateway implements ModelGateway {
         if (round === 0) {
           throw new ModelInputRefused('input_tokens_over_cap');
         }
+        console.log(
+          JSON.stringify({
+            event: 'v2.deepseek.invalid_output',
+            stage: 'input_tokens_over_cap',
+            round,
+            roundInputTokens,
+            maxInputTokens: MODEL_LIMITS.maxInputTokens,
+          }),
+        );
         throw new ModelGatewayFailure('model_invalid_output');
       }
-      if (spentMicroUsd + roundWorstCaseCost > budgetCapMicroUsd) {
+      if (turnTracker.spentMicroUsd() + roundWorstCaseCost > budgetCapMicroUsd) {
         if (round === 0) {
           throw new ModelInputRefused('reservation_cap_exceeded');
         }
@@ -239,7 +243,7 @@ export class DeepSeekModelGateway implements ModelGateway {
           JSON.stringify({
             event: 'v2.web_search.budget_exhausted',
             round,
-            spentMicroUsd,
+            spentMicroUsd: turnTracker.spentMicroUsd(),
             roundWorstCaseCost,
             budgetCapMicroUsd,
           }),
@@ -254,37 +258,11 @@ export class DeepSeekModelGateway implements ModelGateway {
       });
 
       const step = await this.#requestRawCompletion(body, signal);
-      if (step.usage === null) {
-        sawMissingUsage = true;
-        spentMicroUsd += roundWorstCaseCost;
-      } else {
-        spentMicroUsd += step.usage.costMicroUsd;
-        if (!sawMissingUsage) {
-          accumulatedUsage =
-            accumulatedUsage === null
-              ? step.usage
-              : Object.freeze({
-                  inputTokens: accumulatedUsage.inputTokens + step.usage.inputTokens,
-                  outputTokens: accumulatedUsage.outputTokens + step.usage.outputTokens,
-                  costMicroUsd: accumulatedUsage.costMicroUsd + step.usage.costMicroUsd,
-                  rateVersion: step.usage.rateVersion,
-                });
-        }
-      }
+      turnTracker.recordStepUsage(step.usage, roundWorstCaseCost);
 
       const toolCalls = step.choice.message.tool_calls;
-      const isWebSearchBatch =
-        canSearchThisRound &&
-        toolCalls !== undefined &&
-        toolCalls.length > 0 &&
-        toolCalls.every(
-          (call) =>
-            call.type === 'function' &&
-            (call.function.name === WEB_SEARCH_TOOL_NAME ||
-              call.function.name === WEB_FETCH_TOOL_NAME),
-        );
 
-      if (isWebSearchBatch && toolCalls !== undefined) {
+      if (canSearchThisRound && isWebOnlyToolCalls(toolCalls)) {
         const allowedCallsThisRound = Math.min(
           WEB_SEARCH_LIMITS.maxCallsPerRound,
           WEB_SEARCH_LIMITS.maxCallsPerTurn - totalSearchCalls,
@@ -309,20 +287,21 @@ export class DeepSeekModelGateway implements ModelGateway {
           })),
         });
 
-        const nextRoundBaseTokens = estimateProviderMessagesInputTokens(messages, finalTools);
-        const maxAllowedNextInputTokens = maxInputTokensForRemainingCost(
-          this.#rate,
-          budgetCapMicroUsd - spentMicroUsd,
-          maxTokens,
-        );
-        const availableToolTokens = maxAllowedNextInputTokens - nextRoundBaseTokens;
-        if (availableToolTokens < 32) {
+        const perCallTokenBudget = computeWebToolBatchTokenBudget({
+          messages,
+          finalTools,
+          rate: this.#rate,
+          remainingBudgetMicroUsd: budgetCapMicroUsd - turnTracker.spentMicroUsd(),
+          maxOutputTokens: maxTokens,
+          callCount: cappedCalls.length,
+        });
+        if (perCallTokenBudget < 32) {
           console.log(
             JSON.stringify({
               event: 'v2.web_search.budget_exhausted',
               stage: 'pre_exa',
               round,
-              spentMicroUsd,
+              spentMicroUsd: turnTracker.spentMicroUsd(),
               budgetCapMicroUsd,
             }),
           );
@@ -335,11 +314,6 @@ export class DeepSeekModelGateway implements ModelGateway {
             round,
             callCount: cappedCalls.length,
           }),
-        );
-
-        const perCallTokenBudget = Math.max(
-          32,
-          Math.floor((availableToolTokens - 16) / cappedCalls.length),
         );
 
         const batchResult = await executeWebToolCallBatch({
@@ -364,20 +338,68 @@ export class DeepSeekModelGateway implements ModelGateway {
         continue;
       }
 
-      const parsedOutput = parseConversationTurnChoice(step.choice, {
+      if (!canSearchThisRound && isWebOnlyToolCalls(toolCalls)) {
+        const preparedFinal = prepareDisallowedWebToolFinalMessages({
+          messages,
+          assistantContent:
+            typeof step.choice.message.content === 'string' ? step.choice.message.content : '',
+          toolCalls,
+          round,
+          finalTools,
+          rate: this.#rate,
+          maxOutputTokens: maxTokens,
+          remainingBudgetMicroUsd: budgetCapMicroUsd - turnTracker.spentMicroUsd(),
+        });
+        if (!preparedFinal.ok) {
+          console.log(
+            JSON.stringify({
+              event: 'v2.deepseek.invalid_output',
+              stage: `disallowed_web_tool_${preparedFinal.reason}`,
+              round,
+              spentMicroUsd: turnTracker.spentMicroUsd(),
+              budgetCapMicroUsd,
+            }),
+          );
+          throw new ModelGatewayFailure('model_invalid_output');
+        }
+        const finalBody = this.#serializePayload({
+          messages,
+          maxTokens,
+          ...(finalTools.length > 0 ? { tools: finalTools, toolChoice: 'none' } : {}),
+        });
+        const finalStep = await this.#requestRawCompletion(finalBody, signal);
+        const finalInputTokens = estimateProviderMessagesInputTokens(messages, finalTools);
+        turnTracker.recordStepUsage(
+          finalStep.usage,
+          estimateCostMicroUsd(this.#rate, finalInputTokens, maxTokens),
+        );
+        return turnTracker.finalizeChoice({
+          choice: finalStep.choice,
+          round,
+          canSearchThisRound: false,
+          allowDelegation,
+          allowSavePersonalMemory,
+          allowCreateProactiveSchedule,
+        });
+      }
+
+      return turnTracker.finalizeChoice({
+        choice: step.choice,
+        round,
+        canSearchThisRound,
         allowDelegation,
         allowSavePersonalMemory,
         allowCreateProactiveSchedule,
       });
-      const webEvidence = evidenceCollector.build();
-      return Object.freeze({
-        output: webEvidence !== undefined ? { ...parsedOutput, webEvidence } : parsedOutput,
-        usage: sawMissingUsage ? null : accumulatedUsage,
-        modelLabel: this.modelLabel,
-        simulated: false as const,
-      });
     }
 
+    console.log(
+      JSON.stringify({
+        event: 'v2.deepseek.invalid_output',
+        stage: 'max_rounds_exceeded',
+        totalSearchCalls,
+      }),
+    );
     throw new ModelGatewayFailure('model_invalid_output');
   }
 
@@ -416,13 +438,16 @@ export class DeepSeekModelGateway implements ModelGateway {
     readonly messages: readonly ProviderChatMessage[];
     readonly maxTokens: number;
     readonly tools?: readonly unknown[];
+    readonly toolChoice?: 'auto' | 'none';
   }): string {
     return JSON.stringify({
       model: this.#modelId,
       messages: params.messages,
       max_tokens: params.maxTokens,
       stream: false,
-      ...(params.tools !== undefined ? { tools: params.tools, tool_choice: 'auto' } : {}),
+      ...(params.tools !== undefined
+        ? { tools: params.tools, tool_choice: params.toolChoice ?? 'auto' }
+        : {}),
     });
   }
 
@@ -498,12 +523,28 @@ export class DeepSeekModelGateway implements ModelGateway {
     try {
       payload = await response.json();
     } catch {
+      console.log(
+        JSON.stringify({
+          event: 'v2.deepseek.invalid_output',
+          stage: 'json_parse',
+          status: response.status,
+          modelId: this.#modelId,
+        }),
+      );
       throw new ModelGatewayFailure('model_invalid_output');
     }
 
     const parsed = completionSchema.safeParse(payload);
 
     if (!parsed.success) {
+      console.log(
+        JSON.stringify({
+          event: 'v2.deepseek.invalid_output',
+          stage: 'schema_parse',
+          modelId: this.#modelId,
+          issues: parsed.error.issues.slice(0, 3).map((i) => ({ path: i.path, code: i.code })),
+        }),
+      );
       throw new ModelGatewayFailure('model_invalid_output');
     }
 

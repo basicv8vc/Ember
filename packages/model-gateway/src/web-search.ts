@@ -477,12 +477,12 @@ const exaResultSchema = z.object({
   title: z.string().nullable().optional(),
   url: z.string().min(1),
   publishedDate: z.string().nullable().optional(),
-  highlights: z.array(z.string()).optional(),
+  highlights: z.array(z.string()).nullable().optional(),
   text: z.string().nullable().optional(),
 });
 
 const exaSearchResponseSchema = z.object({
-  results: z.array(exaResultSchema).optional(),
+  results: z.array(exaResultSchema).nullable().optional(),
 });
 
 export interface ExaWebSearchClientOptions {
@@ -596,7 +596,7 @@ export class ExaWebSearchClient implements WebSearchPort {
       const title = (raw.title?.trim() || url).slice(0, 200);
       const publishedDate = raw.publishedDate?.trim() || undefined;
       const rawSnippets =
-        raw.highlights !== undefined && raw.highlights.length > 0
+        Array.isArray(raw.highlights) && raw.highlights.length > 0
           ? raw.highlights
           : typeof raw.text === 'string' && raw.text.trim().length > 0
             ? [raw.text]

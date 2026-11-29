@@ -17,10 +17,7 @@ import {
   serializationOverheadTokens,
 } from '../limits.js';
 import { estimateCostMicroUsd, type ModelRateRow } from '../rates.js';
-import type {
-  WebFetchValidationReason,
-  WebSearchPrivacyViolationReason,
-} from '../web-search.js';
+import type { WebFetchValidationReason, WebSearchPrivacyViolationReason } from '../web-search.js';
 import type {
   ConversationTurnInput,
   ConversationTurnOutput,
@@ -458,7 +455,7 @@ export const PYTHON_AGENT_TOOLS_TOKEN_ESTIMATE = estimateTokensConservative(
 );
 
 export const WEB_SEARCH_TOOL_TOKEN_ESTIMATE = estimateTokensConservative(
-  JSON.stringify(WEB_SEARCH_TOOL),
+  JSON.stringify([WEB_SEARCH_TOOL, WEB_FETCH_TOOL]),
 );
 
 const webSearchToolArgsSchema = z.object({
@@ -1458,7 +1455,7 @@ export function estimateProviderMessagesInputTokens(
   for (const message of messages) {
     if (typeof message.content === 'string') {
       tokens += estimateTokensConservative(message.content);
-    } else if (Array.isArray(message.content)) {
+    } else if (message.content !== null) {
       for (const part of message.content) {
         if (part.type === 'text') {
           tokens += estimateTokensConservative(part.text);
@@ -1500,10 +1497,15 @@ export function maxInputTokensForRemainingCost(
   if (rate.inputMicroUsdPerMillion <= 0) {
     return MODEL_LIMITS.maxInputTokens;
   }
-  const maxByCost = Math.floor((maxTotalNumerator - outputNumerator) / rate.inputMicroUsdPerMillion);
+  const maxByCost = Math.floor(
+    (maxTotalNumerator - outputNumerator) / rate.inputMicroUsdPerMillion,
+  );
   const clamped = Math.min(MODEL_LIMITS.maxInputTokens, maxByCost);
   // Sanity-check against estimateCostMicroUsd in case of floating-point edge rounding.
-  if (clamped >= 0 && estimateCostMicroUsd(rate, clamped, maxOutputTokens) <= remainingCostMicroUsd) {
+  if (
+    clamped >= 0 &&
+    estimateCostMicroUsd(rate, clamped, maxOutputTokens) <= remainingCostMicroUsd
+  ) {
     return clamped;
   }
   return clamped - 1;
@@ -1544,9 +1546,7 @@ export function truncateToolOutputToTokenBudget(content: string, maxTokens: numb
   return `${head.trimEnd()}${TOOL_OUTPUT_TRUNCATION_SUFFIX}`;
 }
 
-export function extractLatestUserMessageText(
-  context: ConversationTurnInput['context'],
-): string {
+export function extractLatestUserMessageText(context: ConversationTurnInput['context']): string {
   for (let i = context.length - 1; i >= 0; i -= 1) {
     const message = context[i]!;
     if (message.role === 'user') {

@@ -60,6 +60,7 @@ struct EmberSidebarContainer<Content: View>: View {
     let onOpenMemory: () -> Void
     let onOpenSchedules: () -> Void
     let onSignOut: () -> Void
+    let onSidebarAnimationChanged: ((Bool) -> Void)?
     let content: Content
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -86,6 +87,7 @@ struct EmberSidebarContainer<Content: View>: View {
         onOpenMemory: @escaping () -> Void,
         onOpenSchedules: @escaping () -> Void,
         onSignOut: @escaping () -> Void,
+        onSidebarAnimationChanged: ((Bool) -> Void)? = nil,
         @ViewBuilder content: () -> Content
     ) {
         _isShowingSidebar = isShowingSidebar
@@ -104,13 +106,14 @@ struct EmberSidebarContainer<Content: View>: View {
         self.onOpenMemory = onOpenMemory
         self.onOpenSchedules = onOpenSchedules
         self.onSignOut = onSignOut
+        self.onSidebarAnimationChanged = onSidebarAnimationChanged
         self.content = content()
     }
 
     var body: some View {
         let drawerWidth = max(240, min(320, containerWidth - 52))
         let progress = drawerWidth > 0 ? min(1, max(0, interactiveOffset / drawerWidth)) : 0
-        let exposedWidth = max(0, containerWidth - interactiveOffset)
+        let exposedWidth = max(0, containerWidth - drawerWidth)
         let shouldShowDrawer = isDrawerMounted || isShowingSidebar || interactiveOffset > 0.5
 
         ZStack(alignment: .leading) {
@@ -144,7 +147,7 @@ struct EmberSidebarContainer<Content: View>: View {
                 .buttonStyle(.plain)
                 .frame(width: exposedWidth)
                 .frame(maxHeight: .infinity)
-                .padding(.leading, max(0, interactiveOffset))
+                .offset(x: max(0, interactiveOffset))
                 .allowsHitTesting(isShowingSidebar && !isDragging)
                 .accessibilityLabel(Text(String(localized: "sidebar.dismiss", table: "Conversation")))
                 .accessibilityIdentifier("ember-sidebar-backdrop")
@@ -169,7 +172,15 @@ struct EmberSidebarContainer<Content: View>: View {
                 )
                 .frame(width: drawerWidth)
                 .frame(maxHeight: .infinity)
-                .background(SidebarPalette.paper.ignoresSafeArea(edges: .vertical))
+                .background {
+                    SidebarPalette.paper
+                        .ignoresSafeArea(edges: .vertical)
+                        .shadow(
+                            color: .black.opacity((colorScheme == .dark ? 0.36 : 0.14) * progress),
+                            radius: 16,
+                            x: 4
+                        )
+                }
                 .overlay(alignment: .trailing) {
                     Rectangle()
                         .fill(SidebarPalette.hairline)
@@ -177,11 +188,6 @@ struct EmberSidebarContainer<Content: View>: View {
                         .ignoresSafeArea(edges: .vertical)
                         .accessibilityHidden(true)
                 }
-                .shadow(
-                    color: .black.opacity((colorScheme == .dark ? 0.36 : 0.14) * progress),
-                    radius: 16,
-                    x: 4
-                )
                 .offset(x: interactiveOffset - drawerWidth)
                 .allowsHitTesting(isShowingSidebar && !isDragging)
                 .accessibilityHidden(!isShowingSidebar)
@@ -206,6 +212,7 @@ struct EmberSidebarContainer<Content: View>: View {
                 onDragBegan: {
                     isDrawerMounted = true
                     isDragging = true
+                    onSidebarAnimationChanged?(false)
                     UIApplication.shared.sendAction(
                         #selector(UIResponder.resignFirstResponder),
                         to: nil,
@@ -237,6 +244,9 @@ struct EmberSidebarContainer<Content: View>: View {
             let target = newValue ? drawerWidth : 0
             guard !isDragging, abs(interactiveOffset - target) > 0.5 else { return }
             setSidebarPresented(newValue, drawerWidth: drawerWidth, velocityX: 0)
+        }
+        .onDisappear {
+            onSidebarAnimationChanged?(false)
         }
     }
 
@@ -270,15 +280,18 @@ struct EmberSidebarContainer<Content: View>: View {
             : .interpolatingSpring(stiffness: 320, damping: 34, initialVelocity: normalizedVelocity)
 
         if let animation {
+            onSidebarAnimationChanged?(true)
             withAnimation(animation) {
                 interactiveOffset = target
             } completion: {
+                onSidebarAnimationChanged?(false)
                 if !isShowingSidebar && !isDragging && interactiveOffset <= 0.5 {
                     isDrawerMounted = false
                 }
             }
         } else {
             interactiveOffset = target
+            onSidebarAnimationChanged?(false)
             if !present {
                 isDrawerMounted = false
             }

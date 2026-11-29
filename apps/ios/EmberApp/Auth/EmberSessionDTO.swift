@@ -166,18 +166,39 @@ enum EmberWireValidation {
 
 /// RFC 3339 with a mandatory offset, matching `z.iso.datetime({ offset: true })`.
 ///
-/// Formatters are created per call rather than cached in a static: auth responses are few, and a
-/// shared mutable `ISO8601DateFormatter` would need unsafe global state to satisfy concurrency
-/// checking.
+/// Formatters are cached and guarded by an `NSLock` with a bounded `NSCache` so repeated
+/// decoding and task sorting never allocate per-call `ISO8601DateFormatter` instances.
 enum EmberWireDate {
-    static func parse(_ raw: String) -> Date? {
-        let withFraction = ISO8601DateFormatter()
-        withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = withFraction.date(from: raw) { return date }
+    private static let lock = NSLock()
+    private static let fractionalFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    private static let plainFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+    private static let cache: NSCache<NSString, NSDate> = {
+        let cache = NSCache<NSString, NSDate>()
+        cache.countLimit = 1024
+        return cache
+    }()
 
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        return plain.date(from: raw)
+    static func parse(_ raw: String) -> Date? {
+        guard !raw.isEmpty else { return nil }
+        let key = raw as NSString
+        if let cached = cache.object(forKey: key) {
+            return cached as Date
+        }
+        lock.lock()
+        let parsed = fractionalFormatter.date(from: raw) ?? plainFormatter.date(from: raw)
+        lock.unlock()
+        if let parsed {
+            cache.setObject(parsed as NSDate, forKey: key)
+        }
+        return parsed
     }
 }
 

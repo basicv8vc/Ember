@@ -93,7 +93,7 @@ private struct SessionTaskInboxContent: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: EmberDesignTokens.standardSpacing) {
+            LazyVStack(alignment: .leading, spacing: EmberDesignTokens.standardSpacing) {
                 if store.isMockOnly {
                     MockOnlyBanner()
                 }
@@ -334,14 +334,16 @@ private struct SessionTaskInboxContent: View {
             }
             .padding(.horizontal, 4)
 
-            ForEach(tasks) { task in
-                SessionTaskInboxRow(
-                    task: task,
-                    hasResult: store.resultsByTaskID[task.taskID]?.resultState == .available
-                        || task.resultState == .available,
-                    isMockOnly: store.isMock(task, result: store.resultsByTaskID[task.taskID]),
-                    onTap: { onOpenTask(task.taskID) }
-                )
+            LazyVStack(alignment: .leading, spacing: EmberDesignTokens.compactSpacing + 2) {
+                ForEach(tasks) { task in
+                    SessionTaskInboxRow(
+                        task: task,
+                        hasResult: store.resultsByTaskID[task.taskID]?.resultState == .available
+                            || task.resultState == .available,
+                        isMockOnly: store.isMock(task, result: store.resultsByTaskID[task.taskID]),
+                        onTap: { onOpenTask(task.taskID) }
+                    )
+                }
             }
         }
         .accessibilityElement(children: .contain)

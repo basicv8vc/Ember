@@ -1014,6 +1014,130 @@ final class LiveB1SessionTaskRepositoryTests: XCTestCase {
         }
     }
 
+    func testEmberWireDateParsesFractionalPlainAndCachedTimestamps() {
+        let plain = "2026-11-15T10:01:00Z"
+        let fractional = "2026-11-15T10:01:00.250Z"
+
+        let parsedPlain1 = EmberWireDate.parse(plain)
+        let parsedPlain2 = EmberWireDate.parse(plain)
+        let parsedFractional1 = EmberWireDate.parse(fractional)
+        let parsedFractional2 = EmberWireDate.parse(fractional)
+
+        XCTAssertNotNil(parsedPlain1)
+        XCTAssertEqual(parsedPlain1, parsedPlain2)
+        XCTAssertNotNil(parsedFractional1)
+        XCTAssertEqual(parsedFractional1, parsedFractional2)
+        XCTAssertGreaterThan(parsedFractional1!, parsedPlain1!)
+        XCTAssertNil(EmberWireDate.parse(""))
+        XCTAssertNil(EmberWireDate.parse("not-a-date"))
+    }
+
+    func testSessionTaskStoreCachesDerivedGroupsAndSkipsRepeated404ResultFetches() async throws {
+        let fixture = try makeRepository()
+        let recorder = RequestRecorder()
+        let completedNoResultID = UUID(uuidString: "00000000-0000-4000-8000-00000000b501")!
+        let approvalID = UUID(uuidString: "00000000-0000-4000-8000-00000000b502")!
+        let runningID = UUID(uuidString: "00000000-0000-4000-8000-00000000b503")!
+        let agentID = "00000000-0000-4000-8000-00000000b301"
+
+        register { request in
+            recorder.record(request)
+            let path = request.url?.path ?? ""
+            if path == "/v1/me/tasks" {
+                return .json(statusCode: 200, body: """
+                {
+                  "tasks": [
+                    {
+                      "task_id": "\(completedNoResultID.uuidString.lowercased())",
+                      "agent_id": "\(agentID)",
+                      "kind": "notes.action_items",
+                      "title": "Completed Without Result",
+                      "status": "completed",
+                      "attempt_count": 1,
+                      "cancel_requested": false,
+                      "created_at": "2026-11-15T09:00:00Z",
+                      "updated_at": "2026-11-15T09:05:00Z"
+                    },
+                    {
+                      "task_id": "\(approvalID.uuidString.lowercased())",
+                      "agent_id": "\(agentID)",
+                      "kind": "sandbox.python",
+                      "title": "Needs Approval",
+                      "status": "waiting_approval",
+                      "attempt_count": 1,
+                      "cancel_requested": false,
+                      "created_at": "2026-11-15T10:00:00Z",
+                      "updated_at": "2026-11-15T10:02:00Z"
+                    },
+                    {
+                      "task_id": "\(runningID.uuidString.lowercased())",
+                      "agent_id": "\(agentID)",
+                      "kind": "notes.action_items",
+                      "title": "Active Run",
+                      "status": "running",
+                      "attempt_count": 1,
+                      "cancel_requested": false,
+                      "created_at": "2026-11-15T10:01:00Z",
+                      "updated_at": "2026-11-15T10:03:00Z"
+                    }
+                  ],
+                  "has_more": false
+                }
+                """)
+            }
+            if path == "/v1/me/tasks/\(completedNoResultID.uuidString.lowercased())" {
+                return .json(statusCode: 200, body: """
+                {
+                  "task_id": "\(completedNoResultID.uuidString.lowercased())",
+                  "agent_id": "\(agentID)",
+                  "kind": "notes.action_items",
+                  "title": "Completed Without Result",
+                  "status": "completed",
+                  "attempt_count": 1,
+                  "cancel_requested": false,
+                  "created_at": "2026-11-15T09:00:00Z",
+                  "updated_at": "2026-11-15T09:05:00Z"
+                }
+                """)
+            }
+            return .json(statusCode: 404, body: "{}")
+        }
+
+        let store = SessionTaskStore(repository: fixture.repository)
+        await store.refreshAll()
+
+        XCTAssertEqual(store.orderedTasks.map(\.taskID), [runningID, approvalID, completedNoResultID])
+        XCTAssertEqual(store.needsInterventionCount, 1)
+        XCTAssertEqual(store.inProgressCount, 1)
+        XCTAssertEqual(store.tasks(in: .needsIntervention).map(\.taskID), [approvalID])
+        XCTAssertEqual(store.tasks(in: .inProgress).map(\.taskID), [runningID])
+        XCTAssertEqual(store.tasks(in: .completed).map(\.taskID), [completedNoResultID])
+
+        let resultFetchesAfterFirstRefresh = recorder.requests.filter {
+            $0.url?.path == "/v1/tasks/\(completedNoResultID.uuidString.lowercased())/result"
+        }.count
+        XCTAssertEqual(resultFetchesAfterFirstRefresh, 1)
+
+        // Second background refreshAll (e.g., on tab switch) must not re-fetch the 404 result.
+        await store.refreshAll()
+        let resultFetchesAfterSecondRefresh = recorder.requests.filter {
+            $0.url?.path == "/v1/tasks/\(completedNoResultID.uuidString.lowercased())/result"
+        }.count
+        XCTAssertEqual(resultFetchesAfterSecondRefresh, 1)
+
+        // Explicit detail load clears the negative result cache and checks once more.
+        await store.loadDetail(taskID: completedNoResultID)
+        let resultFetchesAfterDetail = recorder.requests.filter {
+            $0.url?.path == "/v1/tasks/\(completedNoResultID.uuidString.lowercased())/result"
+        }.count
+        XCTAssertEqual(resultFetchesAfterDetail, 2)
+
+        store.clear()
+        XCTAssertTrue(store.orderedTasks.isEmpty)
+        XCTAssertEqual(store.needsInterventionCount, 0)
+        XCTAssertEqual(store.inProgressCount, 0)
+    }
+
     private func makeRepository() throws -> (repository: LiveB1SessionTaskRepository, session: URLSession) {
         let session = StubSession.make()
         sessions.append(session)

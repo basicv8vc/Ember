@@ -1,13 +1,42 @@
 import SwiftUI
 
 enum ConversationWebSourcesPresentation {
-    static func visibleSources(from sources: [WebSource], isExpanded: Bool) -> [WebSource] {
-        guard !isExpanded else { return sources }
-        return Array(sources.prefix(WebEvidenceLimits.maxDisplayCountCollapsed))
+    private static let domainPaletteCount = 6
+
+    static func previewDomains(from sources: [WebSource], maxCount: Int = 3) -> [String] {
+        guard maxCount > 0 else { return [] }
+        var seen: Set<String> = []
+        var domains: [String] = []
+        for source in sources {
+            let domain = source.displayDomain
+            if seen.insert(domain).inserted {
+                domains.append(domain)
+                if domains.count >= maxCount {
+                    break
+                }
+            }
+        }
+        return domains
     }
 
-    static func shouldShowExpandToggle(totalCount: Int) -> Bool {
-        totalCount > WebEvidenceLimits.maxDisplayCountCollapsed
+    static func triggerTitle(count: Int) -> String {
+        if count == 1 {
+            return String(
+                localized: "conversation.web_sources.trigger_single",
+                table: "Conversation"
+            )
+        }
+        return String(
+            localized: "conversation.web_sources.trigger_plural \(count)",
+            table: "Conversation"
+        )
+    }
+
+    static func triggerAccessibilityLabel(count: Int, isPartial: Bool) -> String {
+        let base = triggerTitle(count: count)
+        guard isPartial else { return base }
+        let partialText = String(localized: "conversation.web_sources.partial", table: "Conversation")
+        return "\(base), \(partialText)"
     }
 
     static func statusText(fetched: Bool) -> String {
@@ -43,70 +72,132 @@ enum ConversationWebSourcesPresentation {
         }
         return String(first).uppercased()
     }
+
+    /// Deterministic FNV-1a index into the domain badge palette so colors stay stable across launches.
+    static func domainColorIndex(for domain: String, paletteCount: Int = domainPaletteCount) -> Int {
+        guard paletteCount > 0 else { return 0 }
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in domain.lowercased().utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1_099_511_628_211
+        }
+        return Int(hash % UInt64(paletteCount))
+    }
 }
 
-/// Renders verified structured web evidence beneath the corresponding assistant response.
+/// Renders a compact source-count trigger beneath an assistant reply and opens full sources in a sheet.
 struct ConversationWebSourcesCard: View {
     let evidence: WebEvidence
     var onOpenURL: ((URL) -> Void)?
 
-    @Environment(\.openURL) private var openURL
-    @State private var isExpanded = false
+    @State private var isSheetPresented = false
 
     var body: some View {
         if evidence.hasDisplayableSources {
             let sources = evidence.sources
-            let displayed = ConversationWebSourcesPresentation.visibleSources(
-                from: sources,
-                isExpanded: isExpanded
-            )
-            let canExpand = ConversationWebSourcesPresentation.shouldShowExpandToggle(totalCount: sources.count)
+            let previewDomains = ConversationWebSourcesPresentation.previewDomains(from: sources)
+            let isPartial = evidence.status == .partial
 
-            VStack(alignment: .leading, spacing: 0) {
-                headerRow(totalCount: sources.count)
+            Button {
+                isSheetPresented = true
+            } label: {
+                HStack(spacing: 7) {
+                    overlappingDomainBadges(for: previewDomains)
 
-                Divider()
-                    .overlay(EmberDesignTokens.chatHairline)
+                    Text(verbatim: ConversationWebSourcesPresentation.triggerTitle(count: sources.count))
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
 
-                ForEach(Array(displayed.enumerated()), id: \.element.id) { offset, source in
-                    if offset > 0 {
-                        Divider()
-                            .overlay(EmberDesignTokens.chatHairline)
-                            .padding(.leading, 50)
+                    if isPartial {
+                        Text("conversation.web_sources.partial", tableName: "Conversation")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
                     }
-                    sourceRow(source)
                 }
-
-                if canExpand {
-                    Divider()
-                        .overlay(EmberDesignTokens.chatHairline)
-                    expandToggle(totalCount: sources.count)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(EmberDesignTokens.surfaceSubtle, in: Capsule())
+                .overlay {
+                    Capsule()
+                        .strokeBorder(EmberDesignTokens.chatHairline.opacity(0.65), lineWidth: 0.75)
                 }
+                .frame(minHeight: EmberDesignTokens.minTapTarget, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: 680, alignment: .leading)
-            .background(
-                EmberDesignTokens.chatPaper,
-                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .buttonStyle(.plain)
+            .accessibilityLabel(
+                Text(
+                    verbatim: ConversationWebSourcesPresentation.triggerAccessibilityLabel(
+                        count: sources.count,
+                        isPartial: isPartial
+                    )
+                )
             )
-            .overlay {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(EmberDesignTokens.chatHairline, lineWidth: 1)
-            }
-            .accessibilityElement(children: .contain)
+            .accessibilityHint(Text("conversation.web_sources.trigger_hint", tableName: "Conversation"))
             .accessibilityIdentifier("conversation-web-sources-card")
+            .sheet(isPresented: $isSheetPresented) {
+                ConversationWebSourcesSheet(evidence: evidence, onOpenURL: onOpenURL)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
         }
     }
 
-    private func headerRow(totalCount: Int) -> some View {
-        HStack(spacing: 7) {
-            Image(systemName: "globe")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
+    private func overlappingDomainBadges(for domains: [String]) -> some View {
+        HStack(spacing: -6) {
+            ForEach(Array(domains.enumerated()), id: \.offset) { index, domain in
+                WebSourceDomainBadge(domain: domain, size: 18)
+                    .overlay {
+                        Circle()
+                            .strokeBorder(EmberDesignTokens.chatCanvas, lineWidth: 1.5)
+                    }
+                    .zIndex(Double(domains.count - index))
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
 
-            Text("conversation.web_sources.header \(totalCount)", tableName: "Conversation")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+private struct ConversationWebSourcesSheet: View {
+    let evidence: WebEvidence
+    var onOpenURL: ((URL) -> Void)?
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            headerBar
+
+            Divider()
+                .overlay(EmberDesignTokens.chatHairline.opacity(0.7))
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(evidence.sources.enumerated()), id: \.element.id) { offset, source in
+                        if offset > 0 {
+                            Divider()
+                                .overlay(EmberDesignTokens.chatHairline.opacity(0.55))
+                                .padding(.leading, 52)
+                        }
+                        sourceRow(source)
+                    }
+                }
+                .padding(.bottom, 16)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("conversation-web-sources-sheet")
+        .emberInAppBrowser()
+    }
+
+    private var headerBar: some View {
+        HStack(spacing: 8) {
+            Text("conversation.web_sources.header \(evidence.sources.count)", tableName: "Conversation")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
 
             if evidence.status == .partial {
                 Text("conversation.web_sources.partial", tableName: "Conversation")
@@ -122,9 +213,30 @@ struct ConversationWebSourcesCard: View {
             }
 
             Spacer(minLength: 0)
+
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+                    .background(EmberDesignTokens.surfaceSubtle, in: Circle())
+                    .frame(
+                        minWidth: EmberDesignTokens.minTapTarget,
+                        minHeight: EmberDesignTokens.minTapTarget,
+                        alignment: .trailing
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("tasks.detail.close", tableName: "Conversation"))
+            .accessibilityIdentifier("conversation-web-sources-close")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.leading, 18)
+        .padding(.trailing, 10)
+        .padding(.top, 12)
+        .padding(.bottom, 6)
     }
 
     private func sourceRow(_ source: WebSource) -> some View {
@@ -136,10 +248,13 @@ struct ConversationWebSourcesCard: View {
                 openURL(safeURL)
             }
         } label: {
-            HStack(alignment: .top, spacing: 10) {
-                domainMonogram(for: source.displayDomain)
+            HStack(alignment: .top, spacing: 12) {
+                WebSourceDomainBadge(domain: source.displayDomain, size: 22)
+                    .padding(.top, 1)
 
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 3) {
+                    metadataLine(for: source)
+
                     Text(verbatim: source.title)
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.primary)
@@ -147,28 +262,18 @@ struct ConversationWebSourcesCard: View {
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    metadataLine(for: source)
-
-                    if let snippet = source.snippet {
-                        Text(verbatim: snippet)
+                    if let date = source.formattedPublishedDate {
+                        Text(verbatim: date)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-
-                Image(systemName: "arrow.up.right")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 3)
-                    .accessibilityHidden(true)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .frame(minHeight: EmberDesignTokens.minTapTarget, alignment: .leading)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: EmberDesignTokens.minTapTarget, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -179,105 +284,81 @@ struct ConversationWebSourcesCard: View {
         .accessibilityIdentifier("conversation-web-source-row-\(source.index)")
     }
 
-    private func domainMonogram(for domain: String) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(EmberDesignTokens.surfaceSubtle)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(EmberDesignTokens.chatHairline, lineWidth: 1)
-                }
-
-            if let initial = ConversationWebSourcesPresentation.domainInitial(for: domain) {
-                Text(verbatim: initial)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            } else {
-                Image(systemName: "globe")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .frame(width: 26, height: 26)
-        .padding(.top, 1)
-        .accessibilityHidden(true)
-    }
-
     private func metadataLine(for source: WebSource) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             Text(verbatim: source.displayDomain)
-                .font(.caption)
+                .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
 
-            statusBadge(fetched: source.fetched)
-
-            if let date = source.formattedPublishedDate {
-                Text(verbatim: "·")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-
-                Text(verbatim: date)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-    }
-
-    private func statusBadge(fetched: Bool) -> some View {
-        HStack(spacing: 3) {
-            Image(systemName: fetched ? "checkmark" : "magnifyingglass")
-                .font(.system(size: 9, weight: .semibold))
+            Text(verbatim: "·")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
                 .accessibilityHidden(true)
-            Text(
-                fetched
-                    ? "conversation.web_sources.status.fetched"
-                    : "conversation.web_sources.status.searched",
-                tableName: "Conversation"
-            )
-            .font(.caption2.weight(.medium))
-        }
-        .foregroundStyle(fetched ? .primary : .secondary)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
-        .background(
-            fetched ? EmberDesignTokens.surfaceSubtle : Color.clear,
-            in: Capsule()
-        )
-        .overlay {
-            Capsule()
-                .strokeBorder(EmberDesignTokens.chatHairline, lineWidth: 1)
-        }
-        .fixedSize(horizontal: true, vertical: false)
-    }
 
-    private func expandToggle(totalCount: Int) -> some View {
-        Button {
-            withAnimation(.easeInOut(duration: 0.18)) {
-                isExpanded.toggle()
-            }
-        } label: {
-            HStack(spacing: 6) {
-                if isExpanded {
-                    Text("conversation.web_sources.show_less", tableName: "Conversation")
-                } else {
-                    Text("conversation.web_sources.show_all \(totalCount)", tableName: "Conversation")
-                }
-                Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                    .font(.caption2.weight(.semibold))
-                    .accessibilityHidden(true)
-                Spacer(minLength: 0)
-            }
-            .font(.caption.weight(.medium))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 14)
-            .frame(maxWidth: .infinity, minHeight: EmberDesignTokens.minTapTarget, alignment: .leading)
-            .contentShape(Rectangle())
+            Text(verbatim: ConversationWebSourcesPresentation.statusText(fetched: source.fetched))
+                .font(.caption)
+                .foregroundStyle(source.fetched ? .secondary : .tertiary)
+                .lineLimit(1)
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("conversation-web-sources-toggle")
+    }
+}
+
+private struct WebSourceDomainBadge: View {
+    let domain: String
+    let size: CGFloat
+
+    private static let palette: [(background: Color, foreground: Color)] = [
+        (
+            Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.17, green: 0.25, blue: 0.35, alpha: 1) : UIColor(red: 0.89, green: 0.93, blue: 0.98, alpha: 1) }),
+            Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.67, green: 0.82, blue: 0.98, alpha: 1) : UIColor(red: 0.17, green: 0.39, blue: 0.66, alpha: 1) })
+        ),
+        (
+            Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.34, green: 0.22, blue: 0.14, alpha: 1) : UIColor(red: 0.98, green: 0.91, blue: 0.86, alpha: 1) }),
+            Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.95, green: 0.69, blue: 0.49, alpha: 1) : UIColor(red: 0.67, green: 0.33, blue: 0.12, alpha: 1) })
+        ),
+        (
+            Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.16, green: 0.28, blue: 0.24, alpha: 1) : UIColor(red: 0.88, green: 0.95, blue: 0.92, alpha: 1) }),
+            Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.58, green: 0.86, blue: 0.76, alpha: 1) : UIColor(red: 0.13, green: 0.47, blue: 0.36, alpha: 1) })
+        ),
+        (
+            Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.25, green: 0.21, blue: 0.34, alpha: 1) : UIColor(red: 0.92, green: 0.90, blue: 0.98, alpha: 1) }),
+            Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.77, green: 0.71, blue: 0.96, alpha: 1) : UIColor(red: 0.36, green: 0.27, blue: 0.64, alpha: 1) })
+        ),
+        (
+            Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.31, green: 0.26, blue: 0.14, alpha: 1) : UIColor(red: 0.97, green: 0.94, blue: 0.85, alpha: 1) }),
+            Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.93, green: 0.79, blue: 0.46, alpha: 1) : UIColor(red: 0.55, green: 0.40, blue: 0.08, alpha: 1) })
+        ),
+        (
+            Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.32, green: 0.19, blue: 0.24, alpha: 1) : UIColor(red: 0.98, green: 0.89, blue: 0.92, alpha: 1) }),
+            Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.94, green: 0.66, blue: 0.75, alpha: 1) : UIColor(red: 0.64, green: 0.22, blue: 0.36, alpha: 1) })
+        ),
+    ]
+
+    var body: some View {
+        let style = Self.palette[
+            ConversationWebSourcesPresentation.domainColorIndex(
+                for: domain,
+                paletteCount: Self.palette.count
+            )
+        ]
+
+        ZStack {
+            Circle()
+                .fill(style.background)
+
+            if let initial = ConversationWebSourcesPresentation.domainInitial(for: domain) {
+                Text(verbatim: initial)
+                    .font(.system(size: size * 0.48, weight: .semibold, design: .rounded))
+                    .foregroundStyle(style.foreground)
+            } else {
+                Image(systemName: "globe")
+                    .font(.system(size: size * 0.46, weight: .medium))
+                    .foregroundStyle(style.foreground)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
 }

@@ -5736,6 +5736,54 @@
           }
         }
       }
+    },
+    "conversation.web_sources.trigger_hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opens list of web sources"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看网页来源列表"
+          }
+        }
+      }
+    },
+    "conversation.web_sources.trigger_plural %lld": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld sources"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 个来源"
+          }
+        }
+      }
+    },
+    "conversation.web_sources.trigger_single": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 source"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 个来源"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

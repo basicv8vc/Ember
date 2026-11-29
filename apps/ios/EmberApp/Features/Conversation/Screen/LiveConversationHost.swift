@@ -37,6 +37,7 @@ final class LiveConversationHostModel {
     private var streamTask: Task<Void, Never>?
     private var taskObserverTask: Task<Void, Never>?
     private var conversationRefreshTask: Task<Void, Never>?
+    private var conversationRefreshToken: UUID?
     private var scheduleArrivalTask: Task<Void, Never>?
     private var currentPollSessionID = UUID()
     private var currentStreamSessionID = UUID()
@@ -1025,14 +1026,19 @@ final class LiveConversationHostModel {
     }
 
     func refreshTasks() async {
-        guard !requiresSignIn, taskStore.hasRepository else { return }
+        guard !Task.isCancelled, !requiresSignIn, taskStore.hasRepository else { return }
         await taskStore.syncReferences(from: snapshot)
     }
 
     func handleTabSelection(_ tab: RootTab) async {
+        guard !Task.isCancelled else { return }
         switch tab {
         case .chat:
             if canPerformBackgroundRefresh {
+                if let inFlight = conversationRefreshTask {
+                    _ = await inFlight.value
+                    return
+                }
                 await refreshConversationAndTasks()
             } else {
                 await refreshTasks()
@@ -1055,6 +1061,7 @@ final class LiveConversationHostModel {
     func refreshConversationAndTasks() async {
         if let inFlight = conversationRefreshTask {
             _ = await inFlight.value
+            guard !Task.isCancelled else { return }
         }
         if profile == nil,
            !requiresSignIn,
@@ -1072,14 +1079,17 @@ final class LiveConversationHostModel {
             return
         }
         let expectedGeneration = sessionGeneration
+        let token = UUID()
+        conversationRefreshToken = token
         let task = Task { [weak self] in
             guard let self else { return }
             await performControlledConversationRefresh(expectedGeneration: expectedGeneration)
         }
         conversationRefreshTask = task
         _ = await task.value
-        if sessionGeneration == expectedGeneration {
+        if sessionGeneration == expectedGeneration, conversationRefreshToken == token {
             conversationRefreshTask = nil
+            conversationRefreshToken = nil
         }
     }
 
@@ -1103,11 +1113,14 @@ final class LiveConversationHostModel {
     private func scheduleForegroundRefresh() {
         guard conversationRefreshTask == nil, canPerformBackgroundRefresh else { return }
         let expectedGeneration = sessionGeneration
+        let token = UUID()
+        conversationRefreshToken = token
         conversationRefreshTask = Task { [weak self] in
             guard let self else { return }
             await performControlledConversationRefresh(expectedGeneration: expectedGeneration)
-            if sessionGeneration == expectedGeneration {
+            if sessionGeneration == expectedGeneration, conversationRefreshToken == token {
                 conversationRefreshTask = nil
+                conversationRefreshToken = nil
             }
         }
     }
@@ -1116,7 +1129,9 @@ final class LiveConversationHostModel {
         expectedGeneration: UInt64,
         rearmSchedules: Bool = true
     ) async {
-        guard sessionGeneration == expectedGeneration, canPerformBackgroundRefresh else { return }
+        guard sessionGeneration == expectedGeneration,
+              !Task.isCancelled,
+              canPerformBackgroundRefresh else { return }
         do {
             let loaded = try await repository.load()
             guard sessionGeneration == expectedGeneration,
@@ -1131,6 +1146,7 @@ final class LiveConversationHostModel {
                 reply = .idle
             }
             await syncTasksFromCloud(snapshot: loaded)
+            guard sessionGeneration == expectedGeneration, !Task.isCancelled else { return }
             if rearmSchedules {
                 await refreshSchedulesAndArmArrival()
             }
@@ -1140,7 +1156,7 @@ final class LiveConversationHostModel {
             guard sessionGeneration == expectedGeneration else { return }
             applyAuthFailure(error)
         } catch {
-            guard sessionGeneration == expectedGeneration else { return }
+            guard sessionGeneration == expectedGeneration, !Task.isCancelled else { return }
             refreshErrorMessage = LiveConversationCopy.refreshUnavailable
             await syncTasksFromCloud(snapshot: snapshot)
         }

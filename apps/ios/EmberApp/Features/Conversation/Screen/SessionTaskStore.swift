@@ -53,6 +53,7 @@ final class SessionTaskStore {
     private var completedTasks: [SessionTaskDTO] = []
     private(set) var needsInterventionCount: Int = 0
     private(set) var inProgressCount: Int = 0
+    private(set) var derivedCacheRebuildCount: Int = 0
 
     init(repository: (any SessionTaskRepositoryProtocol)? = nil, pageSize: Int = 50) {
         self.repository = repository
@@ -72,6 +73,7 @@ final class SessionTaskStore {
     }
 
     private func rebuildDerivedTaskCaches() {
+        derivedCacheRebuildCount &+= 1
         let sorted = tasksByID.values
             .map { (task: $0, updatedDate: $0.updatedDate) }
             .sorted { lhs, rhs in
@@ -127,7 +129,7 @@ final class SessionTaskStore {
         referencedTaskIDs: Set<UUID> = [],
         referencedResultTaskIDs: Set<UUID> = []
     ) async {
-        guard let repository else { return }
+        guard let repository, !Task.isCancelled else { return }
         let startGeneration = generation
         isLoadingList = true
         listErrorMessage = nil
@@ -253,26 +255,29 @@ final class SessionTaskStore {
 
         do {
             let page = try await repository.listTasks(after: cursor, limit: pageSize)
-            guard generation == startGeneration else { return }
+            guard generation == startGeneration, !Task.isCancelled else { return }
+            var mergedTasksByID = tasksByID
             for task in page.tasks {
-                tasksByID[task.taskID] = task
+                mergedTasksByID[task.taskID] = task
                 missingTaskIDs.remove(task.taskID)
                 seedKnownUnavailableResult(for: task)
             }
+            if tasksByID != mergedTasksByID {
+                tasksByID = mergedTasksByID
+            }
             let nextCursor = (page.nextAfter?.isEmpty == false) ? page.nextAfter : nil
             if page.tasks.isEmpty || nextCursor == cursor {
-                nextTasksCursor = nil
-                hasMoreTasks = false
+                setNextTasksCursor(nil)
+                setHasMoreTasks(false)
             } else {
-                nextTasksCursor = nextCursor
-                hasMoreTasks = page.hasMore ?? false
+                setNextTasksCursor(nextCursor)
+                setHasMoreTasks(page.hasMore ?? false)
             }
 
-            let terminalIDs = page.tasks.filter { $0.status.isTerminal }.map(\.taskID)
-            for taskID in terminalIDs {
-                guard generation == startGeneration, !Task.isCancelled else { return }
-                guard shouldFetchResult(for: taskID) else { continue }
-                await refreshResult(taskID, using: repository, generation: startGeneration)
+            let terminalIDs = page.tasks.filter { $0.status.isTerminal && shouldFetchResult(for: $0.taskID) }.map(\.taskID)
+            await runBoundedConcurrency(for: terminalIDs, generation: startGeneration) { [weak self] taskID in
+                guard let self else { return }
+                await self.refreshResult(taskID, using: repository, generation: startGeneration)
             }
         } catch is CancellationError {
             return
@@ -431,7 +436,9 @@ final class SessionTaskStore {
 
     func clear() {
         generation &+= 1
-        tasksByID.removeAll()
+        if !tasksByID.isEmpty {
+            tasksByID.removeAll()
+        }
         eventsByTaskID.removeAll()
         resultsByTaskID.removeAll()
         artifactsByTaskID.removeAll()

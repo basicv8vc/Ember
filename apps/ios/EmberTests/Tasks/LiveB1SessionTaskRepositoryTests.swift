@@ -1138,6 +1138,110 @@ final class LiveB1SessionTaskRepositoryTests: XCTestCase {
         XCTAssertEqual(store.inProgressCount, 0)
     }
 
+    func testLoadMoreTasks50ItemPageBatchesDerivedCacheRebuildOnce() async throws {
+        let fixture = try makeRepository()
+        let agentID = "00000000-0000-4000-8000-00000000b301"
+
+        func makeTaskJSON(index: Int, status: String, secondOffset: Int) -> String {
+            let id = String(format: "00000000-0000-4000-8000-%012x", index)
+            let minute = secondOffset / 60
+            let second = secondOffset % 60
+            let ts = String(format: "2026-11-15T10:%02d:%02dZ", minute, second)
+            let resultState = (status == "completed") ? "unavailable" : "pending"
+            return """
+            {
+              "task_id": "\(id)",
+              "agent_id": "\(agentID)",
+              "kind": "notes.action_items",
+              "title": "Task \(index)",
+              "status": "\(status)",
+              "attempt_count": 1,
+              "cancel_requested": false,
+              "created_at": "\(ts)",
+              "updated_at": "\(ts)",
+              "result_state": "\(resultState)"
+            }
+            """
+        }
+
+        let page1Items = (1...50).map { i -> String in
+            let status: String = switch i % 3 {
+            case 0: "waiting_approval"
+            case 1: "running"
+            default: "completed"
+            }
+            return makeTaskJSON(index: i, status: status, secondOffset: 1000 - i)
+        }
+        let page2Items = (51...100).map { i -> String in
+            let status: String = switch i % 3 {
+            case 0: "waiting_approval"
+            case 1: "running"
+            default: "completed"
+            }
+            return makeTaskJSON(index: i, status: status, secondOffset: 1000 - i)
+        }
+
+        register { request in
+            let path = request.url?.path ?? ""
+            if path == "/v1/me/tasks" {
+                let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                let after = query.first(where: { $0.name == "after" })?.value
+                if after == nil {
+                    return .json(statusCode: 200, body: """
+                    {
+                      "tasks": [\(page1Items.joined(separator: ","))],
+                      "next_after": "cursor-50",
+                      "has_more": true
+                    }
+                    """)
+                }
+                if after == "cursor-50" {
+                    return .json(statusCode: 200, body: """
+                    {
+                      "tasks": [\(page2Items.joined(separator: ","))],
+                      "next_after": null,
+                      "has_more": false
+                    }
+                    """)
+                }
+            }
+            return .json(statusCode: 404, body: "{}")
+        }
+
+        let store = SessionTaskStore(repository: fixture.repository, pageSize: 50)
+        await store.refreshAll()
+
+        XCTAssertEqual(store.orderedTasks.count, 50)
+        XCTAssertEqual(store.derivedCacheRebuildCount, 1)
+        XCTAssertEqual(store.needsInterventionCount, (1...50).filter { $0 % 3 == 0 }.count)
+        XCTAssertEqual(store.inProgressCount, (1...50).filter { $0 % 3 == 1 }.count)
+
+        // An unchanged refreshAll must not trigger a redundant derived cache rebuild.
+        await store.refreshAll()
+        XCTAssertEqual(store.orderedTasks.count, 50)
+        XCTAssertEqual(store.derivedCacheRebuildCount, 1)
+
+        await store.loadMoreTasks()
+
+        XCTAssertEqual(store.orderedTasks.count, 100)
+        XCTAssertEqual(
+            store.derivedCacheRebuildCount,
+            2,
+            "Loading a 50-item page must batch into a single derived cache rebuild rather than 50 per-item sorts."
+        )
+        XCTAssertEqual(store.needsInterventionCount, (1...100).filter { $0 % 3 == 0 }.count)
+        XCTAssertEqual(store.inProgressCount, (1...100).filter { $0 % 3 == 1 }.count)
+        XCTAssertEqual(store.tasks(in: .completed).count, (1...100).filter { $0 % 3 == 2 }.count)
+        XCTAssertEqual(
+            store.orderedTasks.first?.taskID,
+            UUID(uuidString: "00000000-0000-4000-8000-000000000001")!
+        )
+        XCTAssertEqual(
+            store.orderedTasks.last?.taskID,
+            UUID(uuidString: "00000000-0000-4000-8000-000000000064")!
+        )
+    }
+
     private func makeRepository() throws -> (repository: LiveB1SessionTaskRepository, session: URLSession) {
         let session = StubSession.make()
         sessions.append(session)

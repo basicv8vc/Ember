@@ -692,12 +692,108 @@ const WEB_EVIDENCE_SOURCE_PROPS = new Set([
 ]);
 const WEB_EVIDENCE_TEXT_ENCODER = new TextEncoder();
 
+const BLOCKED_RECOVERY_LOCAL_HOSTS = new Set([
+  'localhost',
+  'localhost.localdomain',
+  'ip6-localhost',
+  'ip6-loopback',
+]);
+
+function parseRecoveryIPv4(host: string): readonly [number, number, number, number] | null {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!match) return null;
+  const octets = [Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4])] as const;
+  return octets.some((part) => !Number.isInteger(part) || part < 0 || part > 255) ? null : octets;
+}
+
+function isPublicRecoveryIPv4(octets: readonly [number, number, number, number]): boolean {
+  const [a, b, c] = octets;
+  if (a === 0 || a === 10 || a === 127) return false;
+  if (a === 100 && b >= 64 && b <= 127) return false;
+  if (a === 169 && b === 254) return false;
+  if (a === 172 && b >= 16 && b <= 31) return false;
+  if (a === 192 && b === 168) return false;
+  if (a === 192 && b === 0 && c === 0) return false;
+  if (a === 198 && (b === 18 || b === 19)) return false;
+  return a < 224;
+}
+
+function parseRecoveryIPv6(host: string): readonly number[] | null {
+  const cleanHost = host.split('%', 1)[0] ?? host;
+  if (!cleanHost.includes(':')) return null;
+  let working = cleanHost;
+  const lastColon = working.lastIndexOf(':');
+  const tail = working.slice(lastColon + 1);
+  if (tail.includes('.')) {
+    const ipv4 = parseRecoveryIPv4(tail);
+    if (ipv4 === null) return null;
+    working = `${working.slice(0, lastColon)}:${((ipv4[0] << 8) | ipv4[1]).toString(16)}:${((ipv4[2] << 8) | ipv4[3]).toString(16)}`;
+  }
+  const parts = working.split('::');
+  if (parts.length > 2) return null;
+  const parseSeg = (seg: string): number[] | null => {
+    if (seg === '') return [];
+    const out: number[] = [];
+    for (const g of seg.split(':')) {
+      if (!/^[0-9a-f]{1,4}$/i.test(g)) return null;
+      out.push(Number.parseInt(g, 16));
+    }
+    return out;
+  };
+  const head = parseSeg(parts[0] ?? '');
+  if (head === null) return null;
+  if (parts.length === 1) return head.length === 8 ? head : null;
+  const tailGroups = parseSeg(parts[1] ?? '');
+  if (tailGroups === null) return null;
+  const missing = 8 - (head.length + tailGroups.length);
+  return missing < 1 ? null : [...head, ...Array.from({ length: missing }, () => 0), ...tailGroups];
+}
+
+function isPublicRecoveryIPv6(groups: readonly number[]): boolean {
+  if (groups.every((g) => g === 0)) return false;
+  if (groups.slice(0, 7).every((g) => g === 0) && groups[7] === 1) return false;
+  if ((groups[0]! & 0xfe00) === 0xfc00) return false;
+  if ((groups[0]! & 0xffc0) === 0xfe80) return false;
+  if ((groups[0]! & 0xff00) === 0xff00) return false;
+  if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
+    const hi = groups[6]!;
+    const lo = groups[7]!;
+    return isPublicRecoveryIPv4([(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff]);
+  }
+  return true;
+}
+
 function isPublicHttpUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
     if (parsed.username !== '' || parsed.password !== '') return false;
-    return parsed.hostname.trim().length > 0;
+    let host = parsed.hostname
+      .trim()
+      .toLowerCase()
+      .replace(/^\[|\]$/g, '');
+    while (host.endsWith('.')) host = host.slice(0, -1);
+    if (host.length === 0 || host.includes('..')) return false;
+    const ipv4 = parseRecoveryIPv4(host);
+    if (ipv4 !== null) return isPublicRecoveryIPv4(ipv4);
+    if (host.includes(':')) {
+      const ipv6 = parseRecoveryIPv6(host);
+      return ipv6 !== null && isPublicRecoveryIPv6(ipv6);
+    }
+    if (
+      BLOCKED_RECOVERY_LOCAL_HOSTS.has(host) ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal')
+    ) {
+      return false;
+    }
+    const labels = host.split('.');
+    return (
+      labels.length >= 2 &&
+      labels.every((label) => label.length > 0) &&
+      /[a-z]/i.test(labels[labels.length - 1]!)
+    );
   } catch {
     return false;
   }

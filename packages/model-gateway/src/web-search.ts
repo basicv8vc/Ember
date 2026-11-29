@@ -321,43 +321,91 @@ function isBlockedIPv4(octets: readonly [number, number, number, number]): boole
   );
 }
 
+function parseIPv6Hextets(host: string): readonly number[] | null {
+  const cleanHost = host.split('%', 1)[0] ?? host;
+  if (!cleanHost.includes(':')) {
+    return null;
+  }
+
+  let working = cleanHost;
+  const lastColon = working.lastIndexOf(':');
+  const tail = working.slice(lastColon + 1);
+  if (tail.includes('.')) {
+    const embeddedIpv4 = parseIPv4Octets(tail);
+    if (embeddedIpv4 === null) {
+      return null;
+    }
+    const hi = ((embeddedIpv4[0] << 8) | embeddedIpv4[1]).toString(16);
+    const lo = ((embeddedIpv4[2] << 8) | embeddedIpv4[3]).toString(16);
+    working = `${working.slice(0, lastColon)}:${hi}:${lo}`;
+  }
+
+  const parts = working.split('::');
+  if (parts.length > 2) {
+    return null;
+  }
+
+  const parseSegment = (segment: string): number[] | null => {
+    if (segment === '') return [];
+    const groups = segment.split(':');
+    const parsed: number[] = [];
+    for (const group of groups) {
+      if (!/^[0-9a-f]{1,4}$/i.test(group)) {
+        return null;
+      }
+      parsed.push(Number.parseInt(group, 16));
+    }
+    return parsed;
+  };
+
+  const head = parseSegment(parts[0] ?? '');
+  if (head === null) return null;
+
+  if (parts.length === 1) {
+    return head.length === 8 ? head : null;
+  }
+
+  const tailGroups = parseSegment(parts[1] ?? '');
+  if (tailGroups === null) return null;
+
+  const missing = 8 - (head.length + tailGroups.length);
+  if (missing < 1) {
+    return null;
+  }
+  return [...head, ...Array.from({ length: missing }, () => 0), ...tailGroups];
+}
+
+function isBlockedIPv6(groups: readonly number[]): boolean {
+  if (groups.every((g) => g === 0)) return true; // ::
+  if (groups.slice(0, 7).every((g) => g === 0) && groups[7] === 1) return true; // ::1
+  if ((groups[0]! & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
+  if ((groups[0]! & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((groups[0]! & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+  // ::ffff:0:0/96 IPv4-mapped IPv6
+  if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
+    const hi = groups[6]!;
+    const lo = groups[7]!;
+    return isBlockedIPv4([(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff]);
+  }
+  return false;
+}
+
+const BLOCKED_LOCAL_HOSTNAMES = new Set([
+  'localhost',
+  'localhost.localdomain',
+  'ip6-localhost',
+  'ip6-loopback',
+]);
+
 function isPrivateOrInternalHostname(rawHost: string): boolean {
-  let host = rawHost.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  let host = rawHost
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '');
   while (host.endsWith('.')) {
     host = host.slice(0, -1);
   }
-  if (
-    host.length === 0 ||
-    host.includes('..') ||
-    host === 'localhost' ||
-    host === 'localhost.localdomain' ||
-    host === 'ip6-localhost' ||
-    host === 'ip6-loopback' ||
-    host.endsWith('.localhost') ||
-    host.endsWith('.local') ||
-    host.endsWith('.internal') ||
-    host === '::1' ||
-    host === '::' ||
-    host.startsWith('fc') ||
-    host.startsWith('fd') ||
-    /^fe[89ab][0-9a-f]:/i.test(host) ||
-    host.startsWith('ff') ||
-    host.startsWith('::ffff:')
-  ) {
-    if (host.startsWith('::ffff:')) {
-      const mappedTail = host.slice('::ffff:'.length);
-      const mappedIpv4 = parseIPv4Octets(mappedTail);
-      if (mappedIpv4 !== null) {
-        return isBlockedIPv4(mappedIpv4);
-      }
-      // Hex IPv4-mapped form e.g. ::ffff:7f00:1 or ::ffff:a00:1
-      const hexMatch = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(mappedTail);
-      if (hexMatch) {
-        const hi = Number.parseInt(hexMatch[1]!, 16);
-        const lo = Number.parseInt(hexMatch[2]!, 16);
-        return isBlockedIPv4([(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff]);
-      }
-    }
+  if (host.length === 0 || host.includes('..')) {
     return true;
   }
 
@@ -367,7 +415,17 @@ function isPrivateOrInternalHostname(rawHost: string): boolean {
   }
 
   if (host.includes(':')) {
-    return false;
+    const ipv6 = parseIPv6Hextets(host);
+    return ipv6 === null || isBlockedIPv6(ipv6);
+  }
+
+  if (
+    BLOCKED_LOCAL_HOSTNAMES.has(host) ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    return true;
   }
 
   const labels = host.split('.');
@@ -633,11 +691,7 @@ export class ExaWebSearchClient implements WebSearchPort {
       .filter((s) => s.length > 0)
       .join('\n\n');
     const contentKind: WebFetchContentKind =
-      fullText.length > 0
-        ? 'full_text'
-        : highlightsText.length > 0
-          ? 'highlights'
-          : 'empty';
+      fullText.length > 0 ? 'full_text' : highlightsText.length > 0 ? 'highlights' : 'empty';
     const rawContent = contentKind === 'full_text' ? fullText : highlightsText;
 
     return Object.freeze({

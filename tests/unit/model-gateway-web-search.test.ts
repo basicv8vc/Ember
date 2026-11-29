@@ -848,6 +848,50 @@ describe('Exa web_fetch', () => {
       ok: false,
       reason: 'private_network',
     });
+    expect(validateWebFetchUrl('http://[fd00::1]/internal')).toEqual({
+      ok: false,
+      reason: 'private_network',
+    });
+    expect(validateWebFetchUrl('http://[fc00::1]/internal')).toEqual({
+      ok: false,
+      reason: 'private_network',
+    });
+    expect(validateWebFetchUrl('http://[ff02::1]/multicast')).toEqual({
+      ok: false,
+      reason: 'private_network',
+    });
+    expect(validateWebFetchUrl('http://[fe80::1]/link-local')).toEqual({
+      ok: false,
+      reason: 'private_network',
+    });
+    expect(validateWebFetchUrl('http://[::ffff:127.0.0.1]/mapped')).toEqual({
+      ok: false,
+      reason: 'private_network',
+    });
+    expect(validateWebFetchUrl('http://[::ffff:10.0.0.1]/mapped')).toEqual({
+      ok: false,
+      reason: 'private_network',
+    });
+    expect(validateWebFetchUrl('https://fdic.gov/news')).toEqual({
+      ok: true,
+      url: 'https://fdic.gov/news',
+    });
+    expect(validateWebFetchUrl('https://fcbarcelona.com/en/')).toEqual({
+      ok: true,
+      url: 'https://fcbarcelona.com/en/',
+    });
+    expect(validateWebFetchUrl('https://ffmpeg.org/documentation.html')).toEqual({
+      ok: true,
+      url: 'https://ffmpeg.org/documentation.html',
+    });
+    expect(validateWebFetchUrl('https://[2606:4700:4700::1111]/')).toEqual({
+      ok: true,
+      url: 'https://[2606:4700:4700::1111]/',
+    });
+    expect(validateWebFetchUrl('https://[fc0::1]/')).toEqual({
+      ok: true,
+      url: 'https://[fc0::1]/',
+    });
     expect(validateWebFetchUrl('file:///etc/passwd')).toEqual({
       ok: false,
       reason: 'unsupported_scheme',

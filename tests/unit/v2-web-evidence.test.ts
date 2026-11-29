@@ -1513,14 +1513,15 @@ describe('V2 Web Evidence Contract, Collector, DO Storage & Routes', () => {
         round: 1,
         perCallTokenBudget: 1_500,
         webSearch: {
-          search: async (req) => ({
-            query: req.query,
-            results: (responses.get(req.query) ?? []).map((item) => ({
-              title: item.title,
-              url: item.url,
-              snippets: [],
-            })),
-          }),
+          search: (req) =>
+            Promise.resolve({
+              query: req.query,
+              results: (responses.get(req.query) ?? []).map((item) => ({
+                title: item.title,
+                url: item.url,
+                snippets: [],
+              })),
+            }),
         },
         privacyContext: {},
         evidenceCollector: collector,
@@ -1540,6 +1541,88 @@ describe('V2 Web Evidence Contract, Collector, DO Storage & Routes', () => {
         '2:https://beta.example.com/2',
         '3:https://gamma.example.com/3',
       ]);
+    });
+
+    it('enforces public URL validation in durable-integration parseTurnWebEvidence while allowing fc/fd/ff public domains', () => {
+      const turnId = randomUUID();
+      const baseContext = {
+        operationId: 'op-web-1',
+        entityKind: 'turn' as const,
+        entityId: turnId,
+        attemptNo: 1,
+        sendState: 'sent' as const,
+        sendAuthorizingAtMs: null,
+        sendStartedAtMs: 1_000,
+        deadlineAtMs: 60_000,
+        providerJobHandle: null,
+      };
+
+      const rejected = toAgentHeadDurableCommitOutcome({
+        targetKind: 'turn',
+        context: baseContext,
+        outcome: {
+          status: 'succeeded',
+          operationId: 'op-web-1',
+          providerJobHandle: null,
+          outputJson: JSON.stringify({
+            text: 'Answer',
+            webEvidence: {
+              schema_version: 1,
+              turn_id: turnId,
+              status: 'completed',
+              sources: [
+                {
+                  source_id: 'ws_bad',
+                  index: 1,
+                  title: 'Metadata',
+                  url: 'http://169.254.169.254/latest/meta-data',
+                  domain: '169.254.169.254',
+                  fetched: false,
+                },
+              ],
+            },
+          }),
+          errorCode: null,
+          usage: { inputTokens: 10, outputTokens: 5, costMicroUsd: 20 },
+        },
+      });
+      expect(rejected['status']).toBe('failed');
+      expect(rejected['failureReason']).toBe('internal_error');
+      expect(rejected['webEvidence']).toBeUndefined();
+
+      const accepted = toAgentHeadDurableCommitOutcome({
+        targetKind: 'turn',
+        context: baseContext,
+        outcome: {
+          status: 'succeeded',
+          operationId: 'op-web-1',
+          providerJobHandle: null,
+          outputJson: JSON.stringify({
+            text: 'Answer',
+            webEvidence: {
+              schema_version: 1,
+              turn_id: turnId,
+              status: 'completed',
+              sources: [
+                {
+                  source_id: 'ws_fdic',
+                  index: 1,
+                  title: 'FDIC Press Releases',
+                  url: 'https://fdic.gov/news',
+                  domain: 'fdic.gov',
+                  fetched: true,
+                },
+              ],
+            },
+          }),
+          errorCode: null,
+          usage: { inputTokens: 10, outputTokens: 5, costMicroUsd: 20 },
+        },
+      });
+      expect(accepted['status']).toBe('completed');
+      expect((accepted['webEvidence'] as WebEvidence).sources[0]?.url).toBe(
+        'https://fdic.gov/news',
+      );
     });
   });
 });

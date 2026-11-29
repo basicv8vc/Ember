@@ -388,7 +388,8 @@ export class OpenRouterModelGateway implements ModelGateway {
           maxCompletionTokens,
         );
         const availableToolTokens = maxAllowedNextInputTokens - nextRoundBaseTokens;
-        if (availableToolTokens < 32) {
+        const perCallTokenBudget = Math.floor((availableToolTokens - 16) / cappedCalls.length);
+        if (perCallTokenBudget < 32) {
           console.log(
             JSON.stringify({
               event: 'v2.web_search.budget_exhausted',
@@ -407,11 +408,6 @@ export class OpenRouterModelGateway implements ModelGateway {
             round,
             callCount: cappedCalls.length,
           }),
-        );
-
-        const perCallTokenBudget = Math.max(
-          32,
-          Math.floor((availableToolTokens - 16) / cappedCalls.length),
         );
 
         const batchResult = await executeWebToolCallBatch({

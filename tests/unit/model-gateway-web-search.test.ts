@@ -1053,4 +1053,35 @@ describe('Exa web_fetch', () => {
       'Web fetch refused by safety policy (private_network)',
     );
   });
+
+  it('tolerates null highlights in Exa search and contents responses', async () => {
+    const client = new ExaWebSearchClient({
+      apiKey: 'exa-test-key',
+      fetchImpl: (url) =>
+        Promise.resolve(
+          jsonResponse(200, {
+            results: [
+              {
+                title: 'Null Highlights Page',
+                url: 'https://example.com/null-highlights',
+                publishedDate: null,
+                highlights: null,
+                text: url === EXA_CONTENTS_URL ? 'Full body text' : null,
+              },
+            ],
+          }),
+        ),
+    });
+
+    const searchRes = await client.search({ query: 'test query' }, new AbortController().signal);
+    expect(searchRes.results).toHaveLength(1);
+    expect(searchRes.results[0]!.snippets).toEqual([]);
+
+    const fetchRes = await client.fetchPage(
+      { url: 'https://example.com/null-highlights' },
+      new AbortController().signal,
+    );
+    expect(fetchRes.content).toBe('Full body text');
+    expect(fetchRes.contentKind).toBe('full_text');
+  });
 });

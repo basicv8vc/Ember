@@ -620,8 +620,19 @@ export function createLocalV2EdgeWorker(deps: LocalV2EdgeDependencies) {
                         emit,
                       });
                 const finished = work
-                  .catch(() => {
+                  .catch((error: unknown) => {
                     // Post-ACK RPC failures leave authority with Agent Head. Reconcile via the B1 reads.
+                    console.error(
+                      JSON.stringify({
+                        event: 'v2.interactive_stream_fault',
+                        errorName: error instanceof Error ? error.name : typeof error,
+                        errorCode: isDomainError(error) ? error.code : null,
+                        errorMessage:
+                          error instanceof Error
+                            ? error.message.slice(0, 200)
+                            : String(error).slice(0, 200),
+                      }),
+                    );
                   })
                   .finally(() => {
                     c.req.raw.signal.removeEventListener('abort', detach);

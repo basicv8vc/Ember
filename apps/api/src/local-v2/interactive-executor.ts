@@ -32,6 +32,7 @@ export const INTERACTIVE_TIMING = {
   handoffAtMs: 110_000,
   handoffLatestMs: 115_000,
   providerIdleMs: 30_000,
+  webSearchProviderIdleMs: 60_000,
 } as const;
 
 const USAGE_DRAIN_MS = 1_000;
@@ -149,9 +150,14 @@ export async function executeInteractive(execution: InteractiveExecution): Promi
     }
   }
 
+  const providerIdleMs =
+    gateway.webSearchEnabled === true
+      ? INTERACTIVE_TIMING.webSearchProviderIdleMs
+      : INTERACTIVE_TIMING.providerIdleMs;
+
   function resetIdleTimer(): void {
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => abort('provider_idle'), INTERACTIVE_TIMING.providerIdleMs);
+    idleTimer = setTimeout(() => abort('provider_idle'), providerIdleMs);
   }
 
   function stopExecutionTimers(): void {

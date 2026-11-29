@@ -61,8 +61,7 @@ export interface WebSearchQueryPrivacyContext {
 }
 
 export type WebSearchQueryPrivacyResult =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly reason: WebSearchPrivacyViolationReason };
+  { readonly ok: true } | { readonly ok: false; readonly reason: WebSearchPrivacyViolationReason };
 
 const EMAIL_PATTERN = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i;
 const PHONE_PATTERN =
@@ -73,8 +72,7 @@ const SECRET_CREDENTIAL_PATTERN =
   /\b(?:sk-[a-z0-9_-]{12,}|gh[pousr]_[a-z0-9]{20,}|AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[0-9a-zA-Z-]{10,}|bearer\s+[a-z0-9._-]{16,})\b/i;
 const PRIVATE_NETWORK_PATTERN =
   /\b(?:127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|localhost(?::\d+)?)\b/i;
-const UUID_IDENTIFIER_PATTERN =
-  /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
+const UUID_IDENTIFIER_PATTERN = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
 
 const COMMON_MEMORY_STOPWORDS = new Set([
   'about',
@@ -166,7 +164,11 @@ function extractMemorySensitiveCandidates(content: string): {
   for (let i = 0; i < lowerTokens.length - 1; i += 1) {
     const a = lowerTokens[i]!;
     const b = lowerTokens[i + 1]!;
-    if (a.length >= 2 && b.length >= 2 && !(COMMON_MEMORY_STOPWORDS.has(a) && COMMON_MEMORY_STOPWORDS.has(b))) {
+    if (
+      a.length >= 2 &&
+      b.length >= 2 &&
+      !(COMMON_MEMORY_STOPWORDS.has(a) && COMMON_MEMORY_STOPWORDS.has(b))
+    ) {
       phraseCandidates.push(`${a} ${b}`);
     }
   }
@@ -185,7 +187,10 @@ function extractMemorySensitiveCandidates(content: string): {
   }
 
   // Extract CJK runs (Han / Hiragana / Katakana / Hangul) for 2-3+ char sensitive spans.
-  const cjkRuns = content.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]{2,}/gu) ?? [];
+  const cjkRuns =
+    content.match(
+      /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]{2,}/gu,
+    ) ?? [];
   for (const run of cjkRuns) {
     if (run.length === 2) {
       cjkCandidates.push(run);
@@ -273,11 +278,14 @@ export interface WebFetchRequest {
   readonly url: string;
 }
 
+export type WebFetchContentKind = 'full_text' | 'highlights' | 'empty';
+
 export interface WebFetchResponse {
   readonly url: string;
   readonly title: string;
   readonly publishedDate?: string;
   readonly content: string;
+  readonly contentKind?: WebFetchContentKind;
 }
 
 export interface WebSearchPort {
@@ -285,46 +293,146 @@ export interface WebSearchPort {
   fetchPage?(request: WebFetchRequest, signal: AbortSignal): Promise<WebFetchResponse>;
 }
 
+function parseIPv4Octets(host: string): readonly [number, number, number, number] | null {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!match) {
+    return null;
+  }
+  const octets = [Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4])] as const;
+  if (octets.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
+    return null;
+  }
+  return octets;
+}
+
+function isBlockedIPv4(octets: readonly [number, number, number, number]): boolean {
+  const [a, b, c] = octets;
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 192 && b === 0 && c === 0) ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    a >= 224
+  );
+}
+
+function parseIPv6Hextets(host: string): readonly number[] | null {
+  const cleanHost = host.split('%', 1)[0] ?? host;
+  if (!cleanHost.includes(':')) {
+    return null;
+  }
+
+  let working = cleanHost;
+  const lastColon = working.lastIndexOf(':');
+  const tail = working.slice(lastColon + 1);
+  if (tail.includes('.')) {
+    const embeddedIpv4 = parseIPv4Octets(tail);
+    if (embeddedIpv4 === null) {
+      return null;
+    }
+    const hi = ((embeddedIpv4[0] << 8) | embeddedIpv4[1]).toString(16);
+    const lo = ((embeddedIpv4[2] << 8) | embeddedIpv4[3]).toString(16);
+    working = `${working.slice(0, lastColon)}:${hi}:${lo}`;
+  }
+
+  const parts = working.split('::');
+  if (parts.length > 2) {
+    return null;
+  }
+
+  const parseSegment = (segment: string): number[] | null => {
+    if (segment === '') return [];
+    const groups = segment.split(':');
+    const parsed: number[] = [];
+    for (const group of groups) {
+      if (!/^[0-9a-f]{1,4}$/i.test(group)) {
+        return null;
+      }
+      parsed.push(Number.parseInt(group, 16));
+    }
+    return parsed;
+  };
+
+  const head = parseSegment(parts[0] ?? '');
+  if (head === null) return null;
+
+  if (parts.length === 1) {
+    return head.length === 8 ? head : null;
+  }
+
+  const tailGroups = parseSegment(parts[1] ?? '');
+  if (tailGroups === null) return null;
+
+  const missing = 8 - (head.length + tailGroups.length);
+  if (missing < 1) {
+    return null;
+  }
+  return [...head, ...Array.from({ length: missing }, () => 0), ...tailGroups];
+}
+
+function isBlockedIPv6(groups: readonly number[]): boolean {
+  if (groups.every((g) => g === 0)) return true; // ::
+  if (groups.slice(0, 7).every((g) => g === 0) && groups[7] === 1) return true; // ::1
+  if ((groups[0]! & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
+  if ((groups[0]! & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((groups[0]! & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+  // ::ffff:0:0/96 IPv4-mapped IPv6
+  if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
+    const hi = groups[6]!;
+    const lo = groups[7]!;
+    return isBlockedIPv4([(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff]);
+  }
+  return false;
+}
+
+const BLOCKED_LOCAL_HOSTNAMES = new Set([
+  'localhost',
+  'localhost.localdomain',
+  'ip6-localhost',
+  'ip6-loopback',
+]);
+
 function isPrivateOrInternalHostname(rawHost: string): boolean {
-  const host = rawHost.toLowerCase().replace(/^\[|\]$/g, '');
+  let host = rawHost
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '');
+  while (host.endsWith('.')) {
+    host = host.slice(0, -1);
+  }
+  if (host.length === 0 || host.includes('..')) {
+    return true;
+  }
+
+  const ipv4 = parseIPv4Octets(host);
+  if (ipv4 !== null) {
+    return isBlockedIPv4(ipv4);
+  }
+
+  if (host.includes(':')) {
+    const ipv6 = parseIPv6Hextets(host);
+    return ipv6 === null || isBlockedIPv6(ipv6);
+  }
+
   if (
-    host.length === 0 ||
-    host === 'localhost' ||
+    BLOCKED_LOCAL_HOSTNAMES.has(host) ||
     host.endsWith('.localhost') ||
     host.endsWith('.local') ||
-    host.endsWith('.internal') ||
-    host === '0.0.0.0' ||
-    host === '::1' ||
-    host === '::' ||
-    host.startsWith('fc') ||
-    host.startsWith('fd') ||
-    host.startsWith('fe80:') ||
-    host.startsWith('::ffff:127.') ||
-    host.startsWith('::ffff:10.') ||
-    host.startsWith('::ffff:192.168.') ||
-    host.startsWith('::ffff:169.254.')
+    host.endsWith('.internal')
   ) {
     return true;
   }
 
-  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (ipv4Match) {
-    const a = Number(ipv4Match[1]);
-    const b = Number(ipv4Match[2]);
-    if (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 100 && b >= 64 && b <= 127)
-    ) {
-      return true;
-    }
+  const labels = host.split('.');
+  if (labels.length < 2 || labels.some((label) => label.length === 0)) {
+    return true;
   }
-
-  return false;
+  return !/[a-z]/i.test(labels[labels.length - 1]!);
 }
 
 export function validateWebFetchUrl(rawUrl: string): WebFetchValidationResult {
@@ -351,6 +459,18 @@ export function validateWebFetchUrl(rawUrl: string): WebFetchValidationResult {
     return { ok: false, reason: 'secret_credential' };
   }
   return { ok: true, url: parsed.toString() };
+}
+
+/**
+ * Validate and normalize an untrusted web URL using {@link validateWebFetchUrl},
+ * returning `null` for non-HTTP(S), credentialed, private-network, or secret-bearing URLs.
+ */
+export function sanitizePublicWebUrl(rawUrl: string | null | undefined): string | null {
+  if (typeof rawUrl !== 'string') {
+    return null;
+  }
+  const validation = validateWebFetchUrl(rawUrl);
+  return validation.ok ? validation.url : null;
 }
 
 const exaResultSchema = z.object({
@@ -471,7 +591,7 @@ export class ExaWebSearchClient implements WebSearchPort {
 
     const items: WebSearchResultItem[] = [];
     for (const raw of (parsed.data.results ?? []).slice(0, numResults)) {
-      const url = sanitizeResultUrl(raw.url);
+      const url = sanitizePublicWebUrl(raw.url);
       if (url === null) continue;
       const title = (raw.title?.trim() || url).slice(0, 200);
       const publishedDate = raw.publishedDate?.trim() || undefined;
@@ -558,44 +678,40 @@ export class ExaWebSearchClient implements WebSearchPort {
         url: validation.url,
         title: validation.url,
         content: '',
+        contentKind: 'empty' as const,
       });
     }
 
-    const resolvedUrl = sanitizeResultUrl(first.url) ?? validation.url;
+    const resolvedUrl = sanitizePublicWebUrl(first.url) ?? validation.url;
     const title = (first.title?.trim() || resolvedUrl).slice(0, 200);
     const publishedDate = first.publishedDate?.trim() || undefined;
-    const rawContent =
-      typeof first.text === 'string' && first.text.trim().length > 0
-        ? first.text.trim()
-        : (first.highlights ?? [])
-            .map((s) => s.trim())
-            .filter((s) => s.length > 0)
-            .join('\n\n');
+    const fullText = typeof first.text === 'string' ? first.text.trim() : '';
+    const highlightsText = (first.highlights ?? [])
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0)
+      .join('\n\n');
+    const contentKind: WebFetchContentKind =
+      fullText.length > 0 ? 'full_text' : highlightsText.length > 0 ? 'highlights' : 'empty';
+    const rawContent = contentKind === 'full_text' ? fullText : highlightsText;
 
     return Object.freeze({
       url: resolvedUrl,
       title,
       ...(publishedDate === undefined ? {} : { publishedDate }),
       content: rawContent.slice(0, WEB_FETCH_LIMITS.maxContentChars),
+      contentKind,
     });
   }
 }
 
-function sanitizeResultUrl(raw: string): string | null {
-  try {
-    const parsed = new URL(raw.trim());
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      return null;
-    }
-    return parsed.toString();
-  } catch {
-    return null;
-  }
+export interface FormatWebSearchToolOutputOptions {
+  readonly resolveIndex?: (url: string) => number | undefined;
 }
 
 export function formatWebSearchToolOutput(
   response: WebSearchResponse,
   maxChars: number = WEB_SEARCH_LIMITS.maxFormattedChars,
+  options?: FormatWebSearchToolOutputOptions,
 ): string {
   const effectiveMaxChars = Math.max(
     200,
@@ -614,8 +730,10 @@ export function formatWebSearchToolOutput(
     const item = response.results[i]!;
     const dateSuffix = item.publishedDate ? ` (${item.publishedDate})` : '';
     const snippetText = item.snippets.join(' [...] ');
+    const resolvedIndex = options?.resolveIndex ? options.resolveIndex(item.url) : i + 1;
+    const indexTag = resolvedIndex !== undefined ? `[${resolvedIndex}]` : '[*]';
     const block = [
-      `[${i + 1}] ${item.title}${dateSuffix}`,
+      `${indexTag} ${item.title}${dateSuffix}`,
       `URL: ${item.url}`,
       ...(snippetText.length > 0 ? [`Excerpt: ${snippetText}`] : []),
     ].join('\n');
@@ -647,9 +765,16 @@ export function formatWebFetchToolOutput(
   const dateSuffix = response.publishedDate ? ` (${response.publishedDate})` : '';
   const body =
     response.content.length > 0
-      ? response.content
+      ? response.contentKind === 'highlights'
+        ? `[Excerpts only — full page text was not extracted]\n${response.content}`
+        : response.content
       : 'No readable public text could be extracted from this page.';
-  return [header, `Title: ${response.title}${dateSuffix}`, `URL: ${response.url}`, `Content:\n${body}`]
+  return [
+    header,
+    `Title: ${response.title}${dateSuffix}`,
+    `URL: ${response.url}`,
+    `Content:\n${body}`,
+  ]
     .join('\n\n')
     .slice(0, effectiveMaxChars);
 }

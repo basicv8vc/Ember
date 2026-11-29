@@ -1,3 +1,4 @@
+import type { WebEvidence, WebSource } from '@ember/contracts';
 import type {
   B2TaskDelegationCommand,
   CommitTurnSettlementInput,
@@ -678,6 +679,214 @@ function parseDelegationCommand(raw: unknown): B2TaskDelegationCommand | null {
   return null;
 }
 
+const WEB_EVIDENCE_OUTER_PROPS = new Set(['schema_version', 'turn_id', 'status', 'sources']);
+const WEB_EVIDENCE_SOURCE_PROPS = new Set([
+  'source_id',
+  'index',
+  'title',
+  'url',
+  'domain',
+  'snippet',
+  'published_at',
+  'fetched',
+]);
+const WEB_EVIDENCE_TEXT_ENCODER = new TextEncoder();
+
+const BLOCKED_RECOVERY_LOCAL_HOSTS = new Set([
+  'localhost',
+  'localhost.localdomain',
+  'ip6-localhost',
+  'ip6-loopback',
+]);
+
+function parseRecoveryIPv4(host: string): readonly [number, number, number, number] | null {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!match) return null;
+  const octets = [Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4])] as const;
+  return octets.some((part) => !Number.isInteger(part) || part < 0 || part > 255) ? null : octets;
+}
+
+function isPublicRecoveryIPv4(octets: readonly [number, number, number, number]): boolean {
+  const [a, b, c] = octets;
+  if (a === 0 || a === 10 || a === 127) return false;
+  if (a === 100 && b >= 64 && b <= 127) return false;
+  if (a === 169 && b === 254) return false;
+  if (a === 172 && b >= 16 && b <= 31) return false;
+  if (a === 192 && b === 168) return false;
+  if (a === 192 && b === 0 && c === 0) return false;
+  if (a === 198 && (b === 18 || b === 19)) return false;
+  return a < 224;
+}
+
+function parseRecoveryIPv6(host: string): readonly number[] | null {
+  const cleanHost = host.split('%', 1)[0] ?? host;
+  if (!cleanHost.includes(':')) return null;
+  let working = cleanHost;
+  const lastColon = working.lastIndexOf(':');
+  const tail = working.slice(lastColon + 1);
+  if (tail.includes('.')) {
+    const ipv4 = parseRecoveryIPv4(tail);
+    if (ipv4 === null) return null;
+    working = `${working.slice(0, lastColon)}:${((ipv4[0] << 8) | ipv4[1]).toString(16)}:${((ipv4[2] << 8) | ipv4[3]).toString(16)}`;
+  }
+  const parts = working.split('::');
+  if (parts.length > 2) return null;
+  const parseSeg = (seg: string): number[] | null => {
+    if (seg === '') return [];
+    const out: number[] = [];
+    for (const g of seg.split(':')) {
+      if (!/^[0-9a-f]{1,4}$/i.test(g)) return null;
+      out.push(Number.parseInt(g, 16));
+    }
+    return out;
+  };
+  const head = parseSeg(parts[0] ?? '');
+  if (head === null) return null;
+  if (parts.length === 1) return head.length === 8 ? head : null;
+  const tailGroups = parseSeg(parts[1] ?? '');
+  if (tailGroups === null) return null;
+  const missing = 8 - (head.length + tailGroups.length);
+  return missing < 1 ? null : [...head, ...Array.from({ length: missing }, () => 0), ...tailGroups];
+}
+
+function isPublicRecoveryIPv6(groups: readonly number[]): boolean {
+  if (groups.every((g) => g === 0)) return false;
+  if (groups.slice(0, 7).every((g) => g === 0) && groups[7] === 1) return false;
+  if ((groups[0]! & 0xfe00) === 0xfc00) return false;
+  if ((groups[0]! & 0xffc0) === 0xfe80) return false;
+  if ((groups[0]! & 0xff00) === 0xff00) return false;
+  if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
+    const hi = groups[6]!;
+    const lo = groups[7]!;
+    return isPublicRecoveryIPv4([(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff]);
+  }
+  return true;
+}
+
+function isPublicHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    if (parsed.username !== '' || parsed.password !== '') return false;
+    let host = parsed.hostname
+      .trim()
+      .toLowerCase()
+      .replace(/^\[|\]$/g, '');
+    while (host.endsWith('.')) host = host.slice(0, -1);
+    if (host.length === 0 || host.includes('..')) return false;
+    const ipv4 = parseRecoveryIPv4(host);
+    if (ipv4 !== null) return isPublicRecoveryIPv4(ipv4);
+    if (host.includes(':')) {
+      const ipv6 = parseRecoveryIPv6(host);
+      return ipv6 !== null && isPublicRecoveryIPv6(ipv6);
+    }
+    if (
+      BLOCKED_RECOVERY_LOCAL_HOSTS.has(host) ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal')
+    ) {
+      return false;
+    }
+    const labels = host.split('.');
+    return (
+      labels.length >= 2 &&
+      labels.every((label) => label.length > 0) &&
+      /[a-z]/i.test(labels[labels.length - 1]!)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function parseTurnWebEvidence(raw: unknown, expectedTurnId: string): WebEvidence | null {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const record = raw as Record<string, unknown>;
+  for (const prop of Object.keys(record)) {
+    if (!WEB_EVIDENCE_OUTER_PROPS.has(prop)) return null;
+  }
+  if (record['schema_version'] !== 1) return null;
+  if (record['turn_id'] !== expectedTurnId || !UUID_REGEX.test(expectedTurnId)) return null;
+  const status = record['status'];
+  if (status !== 'completed' && status !== 'partial') return null;
+
+  const rawSources = record['sources'];
+  if (!Array.isArray(rawSources) || rawSources.length === 0 || rawSources.length > 10) {
+    return null;
+  }
+
+  const seenSourceIds = new Set<string>();
+  const seenUrls = new Set<string>();
+  const sources: WebSource[] = [];
+
+  for (let i = 0; i < rawSources.length; i += 1) {
+    const item: unknown = rawSources[i];
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) return null;
+    const src = item as Record<string, unknown>;
+    for (const prop of Object.keys(src)) {
+      if (!WEB_EVIDENCE_SOURCE_PROPS.has(prop)) return null;
+    }
+
+    const sourceId = readBoundedTrimmedString(src['source_id'], 64);
+    const title = readBoundedTrimmedString(src['title'], 200);
+    const url = readBoundedTrimmedString(src['url'], 2_048);
+    const domain = readBoundedTrimmedString(src['domain'], 253);
+    const fetched = src['fetched'];
+    if (
+      sourceId === null ||
+      title === null ||
+      url === null ||
+      domain === null ||
+      src['index'] !== i + 1 ||
+      typeof fetched !== 'boolean' ||
+      !isPublicHttpUrl(url)
+    ) {
+      return null;
+    }
+    if (seenSourceIds.has(sourceId) || seenUrls.has(url)) return null;
+    seenSourceIds.add(sourceId);
+    seenUrls.add(url);
+
+    let snippet: string | undefined;
+    if (src['snippet'] !== undefined) {
+      const parsedSnippet = readBoundedTrimmedString(src['snippet'], 400);
+      if (parsedSnippet === null) return null;
+      snippet = parsedSnippet;
+    }
+
+    let publishedAt: string | undefined;
+    if (src['published_at'] !== undefined) {
+      const parsedPublishedAt = readBoundedTrimmedString(src['published_at'], 64);
+      if (parsedPublishedAt === null) return null;
+      publishedAt = parsedPublishedAt;
+    }
+
+    sources.push({
+      source_id: sourceId,
+      index: i + 1,
+      title,
+      url,
+      domain,
+      ...(snippet !== undefined ? { snippet } : {}),
+      ...(publishedAt !== undefined ? { published_at: publishedAt } : {}),
+      fetched,
+    });
+  }
+
+  const normalized: WebEvidence = {
+    schema_version: 1,
+    turn_id: expectedTurnId,
+    status,
+    sources,
+  };
+  if (WEB_EVIDENCE_TEXT_ENCODER.encode(JSON.stringify(normalized)).byteLength > 16 * 1024) {
+    return null;
+  }
+  return normalized;
+}
+
 /**
  * Converts a worker `FakeOrProviderJobOutcome` into the canonical payload expected by
  * Agent A's `AgentHeadRecoveryService.commitDurableResult`.
@@ -723,6 +932,7 @@ export function toAgentHeadDurableCommitOutcome(cmd: {
       let personalMemorySave: PersonalMemorySaveTurnCommand | undefined;
       let personalMemoryDelete: PersonalMemoryDeleteTurnCommand | undefined;
       let proactiveScheduleCreate: ProactiveScheduleTurnCommand | undefined;
+      let webEvidence: WebEvidence | undefined;
       if (cmd.outcome.outputJson !== null) {
         try {
           const parsed = JSON.parse(cmd.outcome.outputJson) as Record<string, unknown>;
@@ -761,6 +971,16 @@ export function toAgentHeadDurableCommitOutcome(cmd: {
             }
             proactiveScheduleCreate = parsedSched;
           }
+          if (parsed['webEvidence'] !== undefined) {
+            const parsedEvidence = parseTurnWebEvidence(
+              parsed['webEvidence'],
+              cmd.context.entityId,
+            );
+            if (parsedEvidence === null) {
+              return { ...binding, status: 'failed', failureReason: 'internal_error' };
+            }
+            webEvidence = parsedEvidence;
+          }
         } catch {
           // Retain raw outputJson string when non-JSON text is supplied
         }
@@ -776,6 +996,7 @@ export function toAgentHeadDurableCommitOutcome(cmd: {
         ...(personalMemorySave !== undefined ? { personalMemorySave } : {}),
         ...(personalMemoryDelete !== undefined ? { personalMemoryDelete } : {}),
         ...(proactiveScheduleCreate !== undefined ? { proactiveScheduleCreate } : {}),
+        ...(webEvidence !== undefined ? { webEvidence } : {}),
         ...(cmd.modelLabel !== undefined ? { modelLabel: cmd.modelLabel } : {}),
         ...(cmd.simulated !== undefined ? { simulated: cmd.simulated } : {}),
       };

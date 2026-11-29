@@ -26,7 +26,6 @@ import {
   estimateProviderMessagesInputTokens,
   extractLatestUserMessageText,
   getConversationTools,
-  maxInputTokensForRemainingCost,
   parseConversationTurnChoice,
   parseNotesActionItemsChoice,
   parsePythonAgentStepChoice,
@@ -35,7 +34,11 @@ import {
 } from './shared.js';
 import { WebEvidenceCollector } from '../web-evidence.js';
 import { WEB_SEARCH_LIMITS, type WebSearchPort } from '../web-search.js';
-import { executeWebToolCallBatch } from './web-tool-batch.js';
+import {
+  canAffordWebSearchRound,
+  computeWebToolBatchTokenBudget,
+  executeWebToolCallBatch,
+} from './web-tool-batch.js';
 
 export const OPENROUTER_ORIGIN = 'https://openrouter.ai';
 export const OPENROUTER_CHAT_COMPLETIONS_PATH = '/api/v1/chat/completions';
@@ -261,31 +264,17 @@ export class OpenRouterModelGateway implements ModelGateway {
         allowWebSearch: false,
       });
 
-      const remainingSearchCalls = WEB_SEARCH_LIMITS.maxCallsPerTurn - totalSearchCalls;
-      let canSearchThisRound =
-        round < WEB_SEARCH_LIMITS.maxRoundsPerTurn && remainingSearchCalls > 0;
-      if (canSearchThisRound) {
-        const searchRoundInputTokens = estimateProviderMessagesInputTokens(messages, searchTools);
-        const searchRoundWorstCaseCost = estimateCostMicroUsd(
-          this.#rate,
-          searchRoundInputTokens,
-          maxCompletionTokens,
-        );
-        const minFollowUpInputTokens =
-          estimateProviderMessagesInputTokens(messages, finalTools) + 64;
-        const minFollowUpCost = estimateCostMicroUsd(
-          this.#rate,
-          minFollowUpInputTokens,
-          maxCompletionTokens,
-        );
-        if (
-          searchRoundInputTokens > MODEL_LIMITS.maxInputTokens ||
-          minFollowUpInputTokens > MODEL_LIMITS.maxInputTokens ||
-          spentMicroUsd + searchRoundWorstCaseCost + minFollowUpCost > budgetCapMicroUsd
-        ) {
-          canSearchThisRound = false;
-        }
-      }
+      const canSearchThisRound = canAffordWebSearchRound({
+        round,
+        totalSearchCalls,
+        messages,
+        searchTools,
+        finalTools,
+        rate: this.#rate,
+        maxOutputTokens: maxCompletionTokens,
+        spentMicroUsd,
+        budgetCapMicroUsd,
+      });
 
       const tools = canSearchThisRound ? searchTools : finalTools;
       const roundInputTokens = estimateProviderMessagesInputTokens(messages, tools);
@@ -381,14 +370,14 @@ export class OpenRouterModelGateway implements ModelGateway {
           })),
         });
 
-        const nextRoundBaseTokens = estimateProviderMessagesInputTokens(messages, finalTools);
-        const maxAllowedNextInputTokens = maxInputTokensForRemainingCost(
-          this.#rate,
-          budgetCapMicroUsd - spentMicroUsd,
-          maxCompletionTokens,
-        );
-        const availableToolTokens = maxAllowedNextInputTokens - nextRoundBaseTokens;
-        const perCallTokenBudget = Math.floor((availableToolTokens - 16) / cappedCalls.length);
+        const perCallTokenBudget = computeWebToolBatchTokenBudget({
+          messages,
+          finalTools,
+          rate: this.#rate,
+          remainingBudgetMicroUsd: budgetCapMicroUsd - spentMicroUsd,
+          maxOutputTokens: maxCompletionTokens,
+          callCount: cappedCalls.length,
+        });
         if (perCallTokenBudget < 32) {
           console.log(
             JSON.stringify({

@@ -1,6 +1,9 @@
 import { ModelGatewayFailure } from '../errors.js';
+import { MODEL_LIMITS } from '../limits.js';
+import { estimateCostMicroUsd, type ModelRateRow } from '../rates.js';
 import type { WebEvidenceCollector } from '../web-evidence.js';
 import {
+  WEB_SEARCH_LIMITS,
   formatWebFetchToolOutput,
   formatWebSearchToolOutput,
   validateWebFetchUrl,
@@ -12,12 +15,92 @@ import {
 } from '../web-search.js';
 import {
   WEB_FETCH_TOOL_NAME,
+  estimateProviderMessagesInputTokens,
   formatWebFetchPolicyRefusal,
   formatWebSearchPrivacyRefusal,
+  maxInputTokensForRemainingCost,
   parseWebFetchToolArguments,
   parseWebSearchToolArguments,
   truncateToolOutputToTokenBudget,
+  type ProviderChatMessage,
 } from './shared.js';
+
+export const WEB_SEARCH_MIN_FOLLOW_UP_TOOL_TOKENS = 512;
+export const WEB_SEARCH_MAX_TOOL_TOKENS_PER_ROUND = 2_000;
+
+/**
+ * Checks before issuing a model round whether advertising `web_search`/`web_fetch` still leaves
+ * enough token and micro-USD headroom for at least one meaningful tool payload plus a final reply.
+ */
+export function canAffordWebSearchRound(params: {
+  readonly round: number;
+  readonly totalSearchCalls: number;
+  readonly messages: readonly ProviderChatMessage[];
+  readonly searchTools: readonly unknown[];
+  readonly finalTools: readonly unknown[];
+  readonly rate: ModelRateRow;
+  readonly maxOutputTokens: number;
+  readonly spentMicroUsd: number;
+  readonly budgetCapMicroUsd: number;
+}): boolean {
+  const remainingSearchCalls = WEB_SEARCH_LIMITS.maxCallsPerTurn - params.totalSearchCalls;
+  if (params.round >= WEB_SEARCH_LIMITS.maxRoundsPerTurn || remainingSearchCalls <= 0) {
+    return false;
+  }
+
+  const searchRoundInputTokens = estimateProviderMessagesInputTokens(
+    params.messages,
+    params.searchTools,
+  );
+  const searchRoundWorstCaseCost = estimateCostMicroUsd(
+    params.rate,
+    searchRoundInputTokens,
+    params.maxOutputTokens,
+  );
+  const minFollowUpInputTokens =
+    estimateProviderMessagesInputTokens(params.messages, params.finalTools) +
+    WEB_SEARCH_MIN_FOLLOW_UP_TOOL_TOKENS;
+  const minFollowUpCost = estimateCostMicroUsd(
+    params.rate,
+    minFollowUpInputTokens,
+    params.maxOutputTokens,
+  );
+
+  return (
+    searchRoundInputTokens <= MODEL_LIMITS.maxInputTokens &&
+    minFollowUpInputTokens <= MODEL_LIMITS.maxInputTokens &&
+    params.spentMicroUsd + searchRoundWorstCaseCost + minFollowUpCost <= params.budgetCapMicroUsd
+  );
+}
+
+/**
+ * Computes the per-call tool output token budget for a search/fetch batch while respecting both
+ * remaining turn spend headroom and a soft per-round cap so multi-round evidence fits `$0.005`.
+ */
+export function computeWebToolBatchTokenBudget(params: {
+  readonly messages: readonly ProviderChatMessage[];
+  readonly finalTools: readonly unknown[];
+  readonly rate: ModelRateRow;
+  readonly remainingBudgetMicroUsd: number;
+  readonly maxOutputTokens: number;
+  readonly callCount: number;
+}): number {
+  const nextRoundBaseTokens = estimateProviderMessagesInputTokens(
+    params.messages,
+    params.finalTools,
+  );
+  const maxAllowedNextInputTokens = maxInputTokensForRemainingCost(
+    params.rate,
+    params.remainingBudgetMicroUsd,
+    params.maxOutputTokens,
+  );
+  const availableToolTokens = maxAllowedNextInputTokens - nextRoundBaseTokens;
+  const boundedRoundToolTokens = Math.min(
+    availableToolTokens - 16,
+    WEB_SEARCH_MAX_TOOL_TOKENS_PER_ROUND,
+  );
+  return Math.floor(boundedRoundToolTokens / Math.max(1, params.callCount));
+}
 
 export interface WebToolCallInput {
   readonly id: string;

@@ -1084,4 +1084,111 @@ describe('Exa web_fetch', () => {
     expect(fetchRes.content).toBe('Full body text');
     expect(fetchRes.contentKind).toBe('full_text');
   });
+
+  it('caps per-round tool tokens and switches to final answer when round-1 follow-up budget is tight', async () => {
+    const rate = findRateRow(MODEL_RATE_ROWS, 'deepseek', 'deepseek-chat');
+    expect(rate).not.toBeNull();
+
+    const sentToolsPerCall: Array<Array<{ function: { name: string } }>> = [];
+    const payloads: Array<{ messages: Array<{ role: string; content: string | null }> }> = [];
+    let step = 0;
+    const fetchImpl: FetchLike = (_url, init) => {
+      const body = JSON.parse(init.body ?? '{}') as {
+        tools?: Array<{ function: { name: string } }>;
+        messages: Array<{ role: string; content: string | null }>;
+      };
+      sentToolsPerCall.push(body.tools ?? []);
+      payloads.push({ messages: body.messages });
+      step += 1;
+      if (step === 1) {
+        return Promise.resolve(
+          jsonResponse(200, {
+            model: 'deepseek-chat',
+            choices: [
+              {
+                message: {
+                  role: 'assistant',
+                  content: '',
+                  tool_calls: [
+                    {
+                      id: 'call_r0_1',
+                      type: 'function',
+                      function: {
+                        name: WEB_SEARCH_TOOL_NAME,
+                        arguments: JSON.stringify({ query: 'Cloudflare Workers changelog' }),
+                      },
+                    },
+                  ],
+                },
+                finish_reason: 'tool_calls',
+              },
+            ],
+            // Consumes 1,600 micro-USD leaving 2,600 micro-USD under a 4,200 cap:
+            // enough for final answer + evidence, too tight for another search + 512-token follow-up.
+            usage: { prompt_tokens: 4_000, completion_tokens: 473 },
+          }),
+        );
+      }
+
+      return Promise.resolve(
+        jsonResponse(200, {
+          model: 'deepseek-chat',
+          choices: [
+            {
+              message: {
+                role: 'assistant',
+                content: 'Here is the summary based on the initial search.',
+              },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: { prompt_tokens: 2_500, completion_tokens: 100 },
+        }),
+      );
+    };
+
+    const webSearch: WebSearchPort = {
+      search: (req) =>
+        Promise.resolve({
+          query: req.query,
+          results: Array.from({ length: 5 }, (_, idx) => ({
+            title: `Workers Post ${idx + 1}`,
+            url: `https://blog.cloudflare.com/post-${idx + 1}`,
+            snippets: ['Cloudflare Workers update details. '.repeat(40)],
+          })),
+        }),
+    };
+
+    const gateway = new DeepSeekModelGateway({
+      apiKey: 'sk-deepseek-test',
+      modelId: 'deepseek-chat',
+      rate: rate!,
+      isAuthorized: () => true,
+      fetchImpl,
+      webSearch,
+    });
+
+    const result = await gateway.generateConversationTurn(
+      {
+        conversationId: '00000000-0000-4000-8000-000000000001',
+        turnId: '00000000-0000-4000-8000-000000000010',
+        context: [{ role: 'user', text: 'Summarize Cloudflare Workers updates.' }],
+        enableWebSearchTool: true,
+        maxOutputTokens: 512,
+        maxCostMicroUsd: 4_200,
+      },
+      new AbortController().signal,
+    );
+
+    expect(step).toBe(2);
+    expect(result.output.kind).toBe('reply');
+    expect(result.output.webEvidence?.sources.length).toBeGreaterThan(0);
+    // Round 1 must NOT advertise web_search when follow-up headroom would be tight, preventing pre_exa failures.
+    expect(sentToolsPerCall[0]!.some((t) => t.function.name === WEB_SEARCH_TOOL_NAME)).toBe(true);
+    expect(sentToolsPerCall[1]!.some((t) => t.function.name === WEB_SEARCH_TOOL_NAME)).toBe(false);
+    // Round 0 tool result is bounded under the soft per-round cap.
+    const toolMessages = payloads[1]!.messages.filter((m) => m.role === 'tool');
+    expect(toolMessages).toHaveLength(1);
+    expect((toolMessages[0]!.content ?? '').length).toBeLessThanOrEqual(8_100);
+  });
 });

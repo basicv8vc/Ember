@@ -1230,7 +1230,7 @@ describe('Exa web_fetch', () => {
         );
       }
       if (step === 2) {
-        // Model still hallucinates a web_fetch call even though canSearchThisRound=false & tool_choice=none.
+        // Model emits a disallowed web_fetch even though web_fetch is omitted on round 1.
         return Promise.resolve(
           jsonResponse(200, {
             model: 'deepseek-chat',
@@ -1320,8 +1320,305 @@ describe('Exa web_fetch', () => {
 
     expect(step).toBe(3);
     expect(fetchPageCalls).toBe(0);
-    expect(sentToolChoices).toEqual(['auto', 'none', 'none']);
+    expect(sentToolChoices).toEqual(['auto', 'auto', 'none']);
     expect(result.output.kind).toBe('reply');
     expect(result.output.webEvidence?.sources).toHaveLength(1);
+  });
+
+  it('keeps non-web actions callable on ordinary follow-up when further web search is disallowed', async () => {
+    const rate = findRateRow(MODEL_RATE_ROWS, 'deepseek', 'deepseek-chat');
+    expect(rate).not.toBeNull();
+
+    const sentToolChoices: Array<string | undefined> = [];
+    let step = 0;
+    const fetchImpl: FetchLike = (_url, init) => {
+      const body = JSON.parse(init.body ?? '{}') as { tool_choice?: string };
+      sentToolChoices.push(body.tool_choice);
+      step += 1;
+      if (step === 1) {
+        return Promise.resolve(
+          jsonResponse(200, {
+            model: 'deepseek-chat',
+            choices: [
+              {
+                message: {
+                  role: 'assistant',
+                  content: '',
+                  tool_calls: [
+                    {
+                      id: 'call_r0_search',
+                      type: 'function',
+                      function: {
+                        name: WEB_SEARCH_TOOL_NAME,
+                        arguments: JSON.stringify({ query: 'Tokyo timezone' }),
+                      },
+                    },
+                  ],
+                },
+                finish_reason: 'tool_calls',
+              },
+            ],
+            usage: { prompt_tokens: 7_200, completion_tokens: 473 },
+          }),
+        );
+      }
+      return Promise.resolve(
+        jsonResponse(200, {
+          model: 'deepseek-chat',
+          choices: [
+            {
+              message: {
+                role: 'assistant',
+                content: 'Got it — remembered your Tokyo preference.',
+                tool_calls: [
+                  {
+                    id: 'call_save_mem_1',
+                    type: 'function',
+                    function: {
+                      name: 'save_personal_memory',
+                      arguments: JSON.stringify({ kind: 'preference', content: 'Prefers JST' }),
+                    },
+                  },
+                ],
+              },
+              finish_reason: 'tool_calls',
+            },
+          ],
+          usage: { prompt_tokens: 2_300, completion_tokens: 50 },
+        }),
+      );
+    };
+
+    const webSearch: WebSearchPort = {
+      search: (req) =>
+        Promise.resolve({
+          query: req.query,
+          results: [
+            {
+              title: 'Tokyo Time Zone',
+              url: 'https://example.com/tokyo-tz',
+              snippets: ['JST is UTC+9.'],
+            },
+          ],
+        }),
+    };
+
+    const gateway = new DeepSeekModelGateway({
+      apiKey: 'sk-deepseek-test',
+      modelId: 'deepseek-chat',
+      rate: rate!,
+      isAuthorized: () => true,
+      fetchImpl,
+      webSearch,
+    });
+
+    const result = await gateway.generateConversationTurn(
+      {
+        conversationId: '00000000-0000-4000-8000-000000000001',
+        turnId: '00000000-0000-4000-8000-000000000012',
+        context: [{ role: 'user', text: 'Look up Tokyo timezone and remember I prefer JST.' }],
+        enablePersonalMemorySaveTool: true,
+        enableWebSearchTool: true,
+        maxOutputTokens: 512,
+        maxCostMicroUsd: 4_200,
+      },
+      new AbortController().signal,
+    );
+
+    expect(sentToolChoices).toEqual(['auto', 'auto']);
+    expect(result.output.kind).toBe('save_memory');
+    expect(result.output.webEvidence?.sources).toHaveLength(1);
+  });
+
+  it('recovers disallowed web_fetch in OpenRouter and fails closed when recovery exceeds budget', async () => {
+    const orRate = findRateRow(MODEL_RATE_ROWS, 'openrouter', 'deepseek/deepseek-v4.1-flash-1017')!;
+    const dsRate = findRateRow(MODEL_RATE_ROWS, 'deepseek', 'deepseek-chat')!;
+
+    // 1. OpenRouter recovers with tool_choice: 'none' and preserves Round 0 evidence.
+    const orToolChoices: Array<string | undefined> = [];
+    let orStep = 0;
+    const orGateway = new OpenRouterModelGateway({
+      apiKey: 'or-test-key',
+      modelId: 'deepseek/deepseek-v4.1-flash-1017',
+      rate: orRate,
+      routing: {
+        only: ['deepinfra'],
+        allowFallbacks: false,
+        dataCollection: 'deny',
+        zdr: true,
+        requireParameters: true,
+      },
+      isAuthorized: () => true,
+      fetchImpl: (_url, init) => {
+        const body = JSON.parse(init.body ?? '{}') as { tool_choice?: string };
+        orToolChoices.push(body.tool_choice);
+        orStep += 1;
+        if (orStep === 1) {
+          return Promise.resolve(
+            jsonResponse(200, {
+              model: 'deepseek/deepseek-v4.1-flash-1017',
+              choices: [
+                {
+                  message: {
+                    role: 'assistant',
+                    content: '',
+                    tool_calls: [
+                      {
+                        id: 'or_r0',
+                        type: 'function',
+                        function: {
+                          name: WEB_SEARCH_TOOL_NAME,
+                          arguments: JSON.stringify({ query: 'Workers changelog' }),
+                        },
+                      },
+                    ],
+                  },
+                  finish_reason: 'tool_calls',
+                },
+              ],
+              usage: { prompt_tokens: 1_000, completion_tokens: 50, cost: 0.0046 },
+            }),
+          );
+        }
+        if (orStep === 2) {
+          return Promise.resolve(
+            jsonResponse(200, {
+              model: 'deepseek/deepseek-v4.1-flash-1017',
+              choices: [
+                {
+                  message: {
+                    role: 'assistant',
+                    content: '',
+                    tool_calls: [
+                      {
+                        id: 'or_r1_fetch',
+                        type: 'function',
+                        function: {
+                          name: WEB_FETCH_TOOL_NAME,
+                          arguments: JSON.stringify({ url: 'https://example.com/a' }),
+                        },
+                      },
+                    ],
+                  },
+                  finish_reason: 'tool_calls',
+                },
+              ],
+              usage: { prompt_tokens: 1_200, completion_tokens: 20, cost: 0.0001 },
+            }),
+          );
+        }
+        return Promise.resolve(
+          jsonResponse(200, {
+            model: 'deepseek/deepseek-v4.1-flash-1017',
+            choices: [
+              {
+                message: { role: 'assistant', content: 'OpenRouter recovered cleanly.' },
+                finish_reason: 'stop',
+              },
+            ],
+            usage: { prompt_tokens: 1_300, completion_tokens: 30, cost: 0.0001 },
+          }),
+        );
+      },
+      webSearch: {
+        search: (req) =>
+          Promise.resolve({
+            query: req.query,
+            results: [{ title: 'Item A', url: 'https://example.com/a', snippets: ['Snippet A'] }],
+          }),
+      },
+    });
+
+    const orResult = await orGateway.generateConversationTurn(
+      {
+        conversationId: '00000000-0000-4000-8000-000000000001',
+        turnId: '00000000-0000-4000-8000-000000000013',
+        context: [{ role: 'user', text: 'Check Workers changelog.' }],
+        enableWebSearchTool: true,
+        maxOutputTokens: 512,
+        maxCostMicroUsd: 5_000,
+      },
+      new AbortController().signal,
+    );
+    expect(orStep).toBe(3);
+    expect(orToolChoices).toEqual(['auto', 'auto', 'none']);
+    expect(orResult.output.kind).toBe('reply');
+    expect(orResult.output.webEvidence?.sources).toHaveLength(1);
+
+    // 2. Both DeepSeek and OpenRouter fail closed if recovery itself exceeds remaining budget.
+    for (const provider of ['deepseek', 'openrouter'] as const) {
+      let calls = 0;
+      const budgetFetch: FetchLike = () => {
+        calls += 1;
+        return Promise.resolve(
+          jsonResponse(200, {
+            model: provider === 'deepseek' ? 'deepseek-chat' : 'deepseek/deepseek-v4.1-flash-1017',
+            choices: [
+              {
+                message: {
+                  role: 'assistant',
+                  content: '',
+                  tool_calls: [
+                    {
+                      id: `call_over_${calls}`,
+                      type: 'function',
+                      function: {
+                        name: WEB_FETCH_TOOL_NAME,
+                        arguments: JSON.stringify({ url: 'https://example.com/a' }),
+                      },
+                    },
+                  ],
+                },
+                finish_reason: 'tool_calls',
+              },
+            ],
+            usage:
+              provider === 'deepseek'
+                ? { prompt_tokens: 15_000, completion_tokens: 800 }
+                : { prompt_tokens: 15_000, completion_tokens: 800, cost: 0.0049 },
+          }),
+        );
+      };
+      const gw =
+        provider === 'deepseek'
+          ? new DeepSeekModelGateway({
+              apiKey: 'sk-deepseek-test',
+              modelId: 'deepseek-chat',
+              rate: dsRate,
+              isAuthorized: () => true,
+              fetchImpl: budgetFetch,
+              webSearch: { search: () => Promise.resolve({ query: '', results: [] }) },
+            })
+          : new OpenRouterModelGateway({
+              apiKey: 'or-test-key',
+              modelId: 'deepseek/deepseek-v4.1-flash-1017',
+              rate: orRate,
+              routing: {
+                only: ['deepinfra'],
+                allowFallbacks: false,
+                dataCollection: 'deny',
+                zdr: true,
+                requireParameters: true,
+              },
+              isAuthorized: () => true,
+              fetchImpl: budgetFetch,
+              webSearch: { search: () => Promise.resolve({ query: '', results: [] }) },
+            });
+
+      await expect(
+        gw.generateConversationTurn(
+          {
+            conversationId: '00000000-0000-4000-8000-000000000001',
+            turnId: `00000000-0000-4000-8000-00000000001${provider === 'deepseek' ? '4' : '5'}`,
+            context: [{ role: 'user', text: 'x'.repeat(2_000) }],
+            enableWebSearchTool: true,
+            maxOutputTokens: 512,
+            maxCostMicroUsd: 5_000,
+          },
+          new AbortController().signal,
+        ),
+      ).rejects.toThrow(ModelGatewayFailure);
+      expect(calls).toBe(1);
+    }
   });
 });

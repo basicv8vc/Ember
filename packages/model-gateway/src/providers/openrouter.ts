@@ -35,6 +35,7 @@ import { WEB_SEARCH_LIMITS, type WebSearchPort } from '../web-search.js';
 import {
   canAffordWebSearchRound,
   computeWebToolBatchTokenBudget,
+  createWebSearchTurnAccumulator,
   executeWebToolCallBatch,
   isWebOnlyToolCalls,
   prepareDisallowedWebToolFinalMessages,
@@ -244,10 +245,11 @@ export class OpenRouterModelGateway implements ModelGateway {
       latestUserMessageText,
     };
     const evidenceCollector = new WebEvidenceCollector(input.turnId);
-
-    let accumulatedUsage: ModelUsage | null = null;
-    let sawMissingUsage = false;
-    let spentMicroUsd = 0;
+    const turnTracker = createWebSearchTurnAccumulator({
+      providerTag: 'openrouter',
+      modelLabel: this.#modelId,
+      evidenceCollector,
+    });
     let totalSearchCalls = 0;
 
     for (let round = 0; round <= WEB_SEARCH_LIMITS.maxRoundsPerTurn; round += 1) {
@@ -272,7 +274,7 @@ export class OpenRouterModelGateway implements ModelGateway {
         finalTools,
         rate: this.#rate,
         maxOutputTokens: maxCompletionTokens,
-        spentMicroUsd,
+        spentMicroUsd: turnTracker.spentMicroUsd(),
         budgetCapMicroUsd,
       });
 
@@ -290,7 +292,7 @@ export class OpenRouterModelGateway implements ModelGateway {
         }
         throw new ModelGatewayFailure('model_invalid_output');
       }
-      if (spentMicroUsd + roundWorstCaseCost > budgetCapMicroUsd) {
+      if (turnTracker.spentMicroUsd() + roundWorstCaseCost > budgetCapMicroUsd) {
         if (round === 0) {
           throw new ModelInputRefused('reservation_cap_exceeded');
         }
@@ -298,7 +300,7 @@ export class OpenRouterModelGateway implements ModelGateway {
           JSON.stringify({
             event: 'v2.web_search.budget_exhausted',
             round,
-            spentMicroUsd,
+            spentMicroUsd: turnTracker.spentMicroUsd(),
             roundWorstCaseCost,
             budgetCapMicroUsd,
           }),
@@ -309,35 +311,11 @@ export class OpenRouterModelGateway implements ModelGateway {
       const body = this.#serializePayload({
         messages,
         maxCompletionTokens,
-        ...(tools.length > 0
-          ? {
-              tools,
-              toolChoice: !canSearchThisRound && totalSearchCalls > 0 ? 'none' : 'auto',
-            }
-          : {}),
+        ...(tools.length > 0 ? { tools } : {}),
       });
 
       const step = await this.#requestRawCompletion(body, signal);
-      const recordUsage = (stepUsage: ModelUsage | null, fallbackCost: number) => {
-        if (stepUsage === null) {
-          sawMissingUsage = true;
-          spentMicroUsd += fallbackCost;
-        } else {
-          spentMicroUsd += stepUsage.costMicroUsd;
-          if (!sawMissingUsage) {
-            accumulatedUsage =
-              accumulatedUsage === null
-                ? stepUsage
-                : Object.freeze({
-                    inputTokens: accumulatedUsage.inputTokens + stepUsage.inputTokens,
-                    outputTokens: accumulatedUsage.outputTokens + stepUsage.outputTokens,
-                    costMicroUsd: accumulatedUsage.costMicroUsd + stepUsage.costMicroUsd,
-                    rateVersion: stepUsage.rateVersion,
-                  });
-          }
-        }
-      };
-      recordUsage(step.usage, roundWorstCaseCost);
+      turnTracker.recordStepUsage(step.usage, roundWorstCaseCost);
 
       const toolCalls = step.choice.message.tool_calls;
 
@@ -372,7 +350,7 @@ export class OpenRouterModelGateway implements ModelGateway {
           messages,
           finalTools,
           rate: this.#rate,
-          remainingBudgetMicroUsd: budgetCapMicroUsd - spentMicroUsd,
+          remainingBudgetMicroUsd: budgetCapMicroUsd - turnTracker.spentMicroUsd(),
           maxOutputTokens: maxCompletionTokens,
           callCount: cappedCalls.length,
         });
@@ -382,7 +360,7 @@ export class OpenRouterModelGateway implements ModelGateway {
               event: 'v2.web_search.budget_exhausted',
               stage: 'pre_exa',
               round,
-              spentMicroUsd,
+              spentMicroUsd: turnTracker.spentMicroUsd(),
               budgetCapMicroUsd,
             }),
           );
@@ -431,7 +409,7 @@ export class OpenRouterModelGateway implements ModelGateway {
           finalTools,
           rate: this.#rate,
           maxOutputTokens: maxCompletionTokens,
-          remainingBudgetMicroUsd: budgetCapMicroUsd - spentMicroUsd,
+          remainingBudgetMicroUsd: budgetCapMicroUsd - turnTracker.spentMicroUsd(),
         });
         if (!preparedFinal.ok) {
           console.log(
@@ -439,7 +417,7 @@ export class OpenRouterModelGateway implements ModelGateway {
               event: 'v2.openrouter.invalid_output',
               stage: `disallowed_web_tool_${preparedFinal.reason}`,
               round,
-              spentMicroUsd,
+              spentMicroUsd: turnTracker.spentMicroUsd(),
               budgetCapMicroUsd,
             }),
           );
@@ -452,52 +430,27 @@ export class OpenRouterModelGateway implements ModelGateway {
         });
         const finalStep = await this.#requestRawCompletion(finalBody, signal);
         const finalInputTokens = estimateProviderMessagesInputTokens(messages, finalTools);
-        recordUsage(
+        turnTracker.recordStepUsage(
           finalStep.usage,
           estimateCostMicroUsd(this.#rate, finalInputTokens, maxCompletionTokens),
         );
-        const finalOutput = parseConversationTurnChoice(finalStep.choice, {
+        return turnTracker.finalizeChoice({
+          choice: finalStep.choice,
+          round,
+          canSearchThisRound: false,
           allowDelegation,
           allowSavePersonalMemory,
           allowCreateProactiveSchedule,
-        });
-        const webEvidence = evidenceCollector.build();
-        return Object.freeze({
-          output: webEvidence !== undefined ? { ...finalOutput, webEvidence } : finalOutput,
-          modelLabel: this.#modelId,
-          simulated: false as const,
-          usage: sawMissingUsage ? null : accumulatedUsage,
         });
       }
 
-      let output: ConversationTurnOutput;
-      try {
-        output = parseConversationTurnChoice(step.choice, {
-          allowDelegation,
-          allowSavePersonalMemory,
-          allowCreateProactiveSchedule,
-        });
-      } catch (error) {
-        console.log(
-          JSON.stringify({
-            event: 'v2.openrouter.invalid_output',
-            stage: 'parse_choice',
-            round,
-            finishReason: step.choice.finish_reason ?? null,
-            hasContent:
-              typeof step.choice.message.content === 'string' &&
-              step.choice.message.content.trim().length > 0,
-            toolNames: (step.choice.message.tool_calls ?? []).map((c) => c.function.name),
-          }),
-        );
-        throw error;
-      }
-      const webEvidence = evidenceCollector.build();
-      return Object.freeze({
-        output: webEvidence !== undefined ? { ...output, webEvidence } : output,
-        modelLabel: this.#modelId,
-        simulated: false as const,
-        usage: sawMissingUsage ? null : accumulatedUsage,
+      return turnTracker.finalizeChoice({
+        choice: step.choice,
+        round,
+        canSearchThisRound,
+        allowDelegation,
+        allowSavePersonalMemory,
+        allowCreateProactiveSchedule,
       });
     }
 

@@ -339,8 +339,9 @@ export function adaptModelGatewayForV2(
         throw new ModelGatewayFailure('model_timeout');
       }
       const timeoutMs = Math.max(1, Math.min(attemptTimeoutMs, remainingMs));
-      const timeoutSignal = AbortSignal.timeout(timeoutMs);
-      const combinedSignal = AbortSignal.any([signal, timeoutSignal]);
+      const timeoutController = new AbortController();
+      const timeoutTimer = setTimeout(() => timeoutController.abort(), timeoutMs);
+      const combinedSignal = AbortSignal.any([signal, timeoutController.signal]);
       const effectiveMaxCost =
         request.input.maxCostMicroUsd !== undefined && maxCostMicroUsd !== undefined
           ? Math.min(request.input.maxCostMicroUsd, maxCostMicroUsd)
@@ -352,7 +353,12 @@ export function adaptModelGatewayForV2(
           : {}),
         ...(effectiveMaxCost !== undefined ? { maxCostMicroUsd: effectiveMaxCost } : {}),
       };
-      const result = await gateway.generateConversationTurn(turnInput, combinedSignal);
+      let result: ModelCallResult<ConversationTurnOutput>;
+      try {
+        result = await gateway.generateConversationTurn(turnInput, combinedSignal);
+      } finally {
+        clearTimeout(timeoutTimer);
+      }
       signal.throwIfAborted();
       if (result.output.kind === 'reply' && result.output.text.length > 0) {
         yield { kind: 'delta', text: result.output.text };
@@ -444,12 +450,18 @@ export function resolveV2ModelRuntime(
   const tenantAllowlist = resolveV2AlphaTenantAllowlist(env, { maxTenants: 1 });
   const localCeilings = resolveV2LocalCeilings(env);
   const globalCeiling = resolveV2GlobalCeilingOverride(env);
-  const attemptTimeoutMs = parseBoundedInt(
+  const exaApiKey = env.EXA_API_KEY?.trim() ?? '';
+  const configuredAttemptTimeoutMs = parseBoundedInt(
     env.EMBER_MODEL_ATTEMPT_TIMEOUT_MS,
     'EMBER_MODEL_ATTEMPT_TIMEOUT_MS',
     1_000,
     MODEL_LIMITS.turnDeadlineMs,
   );
+  // Multi-round web_search + web_fetch executes sequentially inside one gateway call; align
+  // the default attempt timeout below turnDeadlineMs (55s) so it does not cut off before
+  // interactive-executor's 60s web-search idle timer unless explicitly lowered in env.
+  const attemptTimeoutMs =
+    configuredAttemptTimeoutMs ?? (exaApiKey.length > 0 ? 55_000 : undefined);
   const leaseMs = parseBoundedInt(
     env.EMBER_MODEL_TURN_LEASE_MS,
     'EMBER_MODEL_TURN_LEASE_MS',
@@ -509,7 +521,6 @@ export function resolveV2ModelRuntime(
         : 'openai';
   const rate = resolution.rate;
   const perAttemptCeiling = resolution.settings.ceilings.perAttemptMicroUsd;
-  const exaApiKey = env.EXA_API_KEY?.trim() ?? '';
   const webSearch: WebSearchPort | undefined =
     exaApiKey.length > 0
       ? new ExaWebSearchClient({

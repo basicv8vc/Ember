@@ -20,11 +20,15 @@ import {
   formatWebFetchPolicyRefusal,
   formatWebSearchPrivacyRefusal,
   maxInputTokensForRemainingCost,
+  parseConversationTurnChoice,
   parseWebFetchToolArguments,
   parseWebSearchToolArguments,
   truncateToolOutputToTokenBudget,
   type ProviderChatMessage,
+  type completionMessageSchema,
 } from './shared.js';
+import type { ConversationTurnOutput, ModelCallResult, ModelUsage } from '../types.js';
+import type { z } from 'zod';
 
 export const WEB_SEARCH_MIN_FOLLOW_UP_TOOL_TOKENS = 256;
 export const WEB_SEARCH_MAX_TOOL_TOKENS_PER_ROUND = 1_500;
@@ -106,6 +110,92 @@ export function prepareDisallowedWebToolFinalMessages(params: {
     return { ok: false, reason: 'budget_exhausted' };
   }
   return { ok: true };
+}
+
+export interface WebSearchTurnAccumulator {
+  spentMicroUsd(): number;
+  recordStepUsage(stepUsage: ModelUsage | null, fallbackCostMicroUsd: number): void;
+  finalizeChoice(params: {
+    readonly choice: {
+      readonly message: z.infer<typeof completionMessageSchema>;
+      readonly finish_reason?: string | null | undefined;
+    };
+    readonly round: number;
+    readonly canSearchThisRound: boolean;
+    readonly allowDelegation: boolean;
+    readonly allowSavePersonalMemory: boolean;
+    readonly allowCreateProactiveSchedule: boolean;
+  }): ModelCallResult<ConversationTurnOutput>;
+}
+
+/**
+ * Tracks multi-round model spend conservatively and builds the final frozen turn result
+ * with structured `webEvidence` and safe invalid-output diagnostics.
+ */
+export function createWebSearchTurnAccumulator(params: {
+  readonly providerTag: 'deepseek' | 'openrouter';
+  readonly modelLabel: string;
+  readonly evidenceCollector: WebEvidenceCollector;
+}): WebSearchTurnAccumulator {
+  let accumulatedUsage: ModelUsage | null = null;
+  let sawMissingUsage = false;
+  let spentMicroUsd = 0;
+
+  return {
+    spentMicroUsd: () => spentMicroUsd,
+    recordStepUsage(stepUsage, fallbackCostMicroUsd) {
+      if (stepUsage === null) {
+        sawMissingUsage = true;
+        spentMicroUsd += fallbackCostMicroUsd;
+        return;
+      }
+      spentMicroUsd += stepUsage.costMicroUsd;
+      if (!sawMissingUsage) {
+        accumulatedUsage =
+          accumulatedUsage === null
+            ? stepUsage
+            : Object.freeze({
+                inputTokens: accumulatedUsage.inputTokens + stepUsage.inputTokens,
+                outputTokens: accumulatedUsage.outputTokens + stepUsage.outputTokens,
+                costMicroUsd: accumulatedUsage.costMicroUsd + stepUsage.costMicroUsd,
+                rateVersion: stepUsage.rateVersion,
+              });
+      }
+    },
+    finalizeChoice(choiceParams) {
+      let output: ConversationTurnOutput;
+      try {
+        output = parseConversationTurnChoice(choiceParams.choice, {
+          allowDelegation: choiceParams.allowDelegation,
+          allowSavePersonalMemory: choiceParams.allowSavePersonalMemory,
+          allowCreateProactiveSchedule: choiceParams.allowCreateProactiveSchedule,
+        });
+      } catch (error) {
+        console.log(
+          JSON.stringify({
+            event: `v2.${params.providerTag}.invalid_output`,
+            stage: 'parse_choice',
+            round: choiceParams.round,
+            canSearchThisRound: choiceParams.canSearchThisRound,
+            finishReason: choiceParams.choice.finish_reason ?? null,
+            contentLength:
+              typeof choiceParams.choice.message.content === 'string'
+                ? choiceParams.choice.message.content.trim().length
+                : null,
+            toolNames: (choiceParams.choice.message.tool_calls ?? []).map((c) => c.function.name),
+          }),
+        );
+        throw error;
+      }
+      const webEvidence = params.evidenceCollector.build();
+      return Object.freeze({
+        output: webEvidence !== undefined ? { ...output, webEvidence } : output,
+        usage: sawMissingUsage ? null : accumulatedUsage,
+        modelLabel: params.modelLabel,
+        simulated: false as const,
+      });
+    },
+  };
 }
 
 /**

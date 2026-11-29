@@ -23,6 +23,7 @@ struct ConversationTimelineView: View {
     @State private var scrollRequest: TimelineScrollRequest?
     @State private var pendingDynamicTypeChange = false
     @State private var programmaticScrollResetTask: Task<Void, Never>?
+    @State private var presentedWebSources: PresentedWebSourcesSheetItem?
 
     private let bottomAnchor = "conversation-timeline-bottom"
     private let scrollCoordinateSpace = "conversation-timeline-scroll-space"
@@ -147,6 +148,15 @@ struct ConversationTimelineView: View {
                 reduceMotion ? nil : .easeOut(duration: 0.2),
                 value: showsJumpToLatest
             )
+            .environment(\.presentWebSourcesSheet) { evidence in
+                presentedWebSources = PresentedWebSourcesSheetItem(evidence: evidence)
+            }
+            .sheet(item: $presentedWebSources) { item in
+                ConversationWebSourcesSheet(evidence: item.evidence)
+                    .emberInAppBrowser()
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
             .onAppear {
                 let directive = scrollState.handleAppear(hasContent: hasTimelineContent)
                 if directive != .none {

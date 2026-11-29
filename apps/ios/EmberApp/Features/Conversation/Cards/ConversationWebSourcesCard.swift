@@ -85,12 +85,29 @@ enum ConversationWebSourcesPresentation {
     }
 }
 
+private struct WebSourcesSheetPresenterKey: EnvironmentKey {
+    static let defaultValue: ((WebEvidence) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var presentWebSourcesSheet: ((WebEvidence) -> Void)? {
+        get { self[WebSourcesSheetPresenterKey.self] }
+        set { self[WebSourcesSheetPresenterKey.self] = newValue }
+    }
+}
+
+struct PresentedWebSourcesSheetItem: Identifiable, Equatable {
+    let id = UUID()
+    let evidence: WebEvidence
+}
+
 /// Renders a compact source-count trigger beneath an assistant reply and opens full sources in a sheet.
 struct ConversationWebSourcesCard: View {
     let evidence: WebEvidence
     var onOpenURL: ((URL) -> Void)?
 
-    @State private var isSheetPresented = false
+    @Environment(\.presentWebSourcesSheet) private var presentWebSourcesSheet
+    @State private var fallbackPresentedSheet: PresentedWebSourcesSheetItem?
 
     var body: some View {
         if evidence.hasDisplayableSources {
@@ -99,7 +116,11 @@ struct ConversationWebSourcesCard: View {
             let isPartial = evidence.status == .partial
 
             Button {
-                isSheetPresented = true
+                if let presentWebSourcesSheet {
+                    presentWebSourcesSheet(evidence)
+                } else {
+                    fallbackPresentedSheet = PresentedWebSourcesSheetItem(evidence: evidence)
+                }
             } label: {
                 HStack(spacing: 7) {
                     overlappingDomainBadges(for: previewDomains)
@@ -137,8 +158,9 @@ struct ConversationWebSourcesCard: View {
             )
             .accessibilityHint(Text("conversation.web_sources.trigger_hint", tableName: "Conversation"))
             .accessibilityIdentifier("conversation-web-sources-card")
-            .sheet(isPresented: $isSheetPresented) {
-                ConversationWebSourcesSheet(evidence: evidence, onOpenURL: onOpenURL)
+            .sheet(item: $fallbackPresentedSheet) { item in
+                ConversationWebSourcesSheet(evidence: item.evidence, onOpenURL: onOpenURL)
+                    .emberInAppBrowser()
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
@@ -160,7 +182,7 @@ struct ConversationWebSourcesCard: View {
     }
 }
 
-private struct ConversationWebSourcesSheet: View {
+struct ConversationWebSourcesSheet: View {
     let evidence: WebEvidence
     var onOpenURL: ((URL) -> Void)?
 
@@ -190,7 +212,6 @@ private struct ConversationWebSourcesSheet: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("conversation-web-sources-sheet")
-        .emberInAppBrowser()
     }
 
     private var headerBar: some View {
@@ -277,7 +298,6 @@ private struct ConversationWebSourcesSheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: ConversationWebSourcesPresentation.rowAccessibilityLabel(for: source)))
         .accessibilityHint(Text("conversation.web_sources.open_hint", tableName: "Conversation"))
         .accessibilityAddTraits(.isLink)

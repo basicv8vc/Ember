@@ -104,7 +104,8 @@ enum AppCompositionRoot {
             LiveConversationHost(
                 model: MockB3Composition.make(
                     resetStorage: arguments.contains("--ember-mock-chat-tasks-reset"),
-                    emptyChat: arguments.contains("--ember-mock-empty-chat")
+                    emptyChat: arguments.contains("--ember-mock-empty-chat"),
+                    seedWebSources: arguments.contains("--ember-mock-web-sources")
                 )
             )
         } else {
@@ -193,7 +194,11 @@ private struct LiveCloudRootView: View {
 
 @MainActor
 private enum MockB3Composition {
-    static func make(resetStorage: Bool, emptyChat: Bool = false) -> LiveConversationHostModel {
+    static func make(
+        resetStorage: Bool,
+        emptyChat: Bool = false,
+        seedWebSources: Bool = false
+    ) -> LiveConversationHostModel {
         let storageURL = MockSessionTaskRepository.defaultStorageURL()
         let taskRepository = MockSessionTaskRepository(
             storageURL: storageURL,
@@ -205,7 +210,8 @@ private enum MockB3Composition {
         let repository = MockB3ConversationRepository(
             taskRepository: taskRepository,
             initialUserMessages: initialMessages,
-            seedFixtures: !emptyChat
+            seedFixtures: !emptyChat,
+            seedWebSources: seedWebSources
         )
         let auth = MockAuthController()
         let scheduleRepository = InMemoryProactiveScheduleRepository()

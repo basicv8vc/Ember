@@ -296,15 +296,12 @@ enum EmberLinkDetector {
     }
 }
 
-private struct IdentifiableBrowserURL: Identifiable {
-    let id = UUID()
-    let url: URL
-}
+@MainActor
+private enum EmberInAppBrowserPresenter {
+    static func presentSafari(url: URL) {
+        guard let top = resolveTopPresenter() else { return }
+        if top is SFSafariViewController { return }
 
-private struct EmberInAppBrowserSheet: UIViewControllerRepresentable {
-    let url: URL
-
-    func makeUIViewController(context: Context) -> SFSafariViewController {
         let configuration = SFSafariViewController.Configuration()
         configuration.entersReaderIfAvailable = false
         configuration.barCollapsingEnabled = true
@@ -312,14 +309,22 @@ private struct EmberInAppBrowserSheet: UIViewControllerRepresentable {
         let controller = SFSafariViewController(url: url, configuration: configuration)
         controller.preferredControlTintColor = .label
         controller.dismissButtonStyle = .close
-        return controller
+        top.present(controller, animated: true)
     }
 
-    func updateUIViewController(_ uiViewController: SFSafariViewController, context: Context) {}
+    private static func resolveTopPresenter() -> UIViewController? {
+        let windowScenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let activeScene = windowScenes.first(where: { $0.activationState == .foregroundActive }) ?? windowScenes.first
+        var current = activeScene?.windows.first(where: \.isKeyWindow)?.rootViewController
+            ?? activeScene?.windows.first?.rootViewController
+        while let presented = current?.presentedViewController, !presented.isBeingDismissed {
+            current = presented
+        }
+        return current
+    }
 }
 
 private struct EmberInAppBrowserModifier: ViewModifier {
-    @State private var presentedURL: IdentifiableBrowserURL?
     @State private var showingBlockedLinkAlert = false
 
     func body(content: Content) -> some View {
@@ -327,7 +332,7 @@ private struct EmberInAppBrowserModifier: ViewModifier {
             .environment(\.openURL, OpenURLAction { url in
                 switch EmberInAppBrowserPolicy.disposition(for: url) {
                 case .openInAppBrowser(let webURL):
-                    presentedURL = IdentifiableBrowserURL(url: webURL)
+                    EmberInAppBrowserPresenter.presentSafari(url: webURL)
                     return .handled
                 case .systemAction:
                     return .systemAction
@@ -336,10 +341,6 @@ private struct EmberInAppBrowserModifier: ViewModifier {
                     return .discarded
                 }
             })
-            .sheet(item: $presentedURL) { item in
-                EmberInAppBrowserSheet(url: item.url)
-                    .ignoresSafeArea()
-            }
             .alert(
                 String(localized: "browser.blocked_link.title"),
                 isPresented: $showingBlockedLinkAlert

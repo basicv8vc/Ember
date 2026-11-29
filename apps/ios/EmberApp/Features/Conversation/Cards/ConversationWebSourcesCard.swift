@@ -188,6 +188,7 @@ struct ConversationWebSourcesSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -304,23 +305,45 @@ struct ConversationWebSourcesSheet: View {
         .accessibilityIdentifier("conversation-web-source-row-\(source.index)")
     }
 
+    @ViewBuilder
     private func metadataLine(for source: WebSource) -> some View {
-        HStack(spacing: 5) {
-            Text(verbatim: source.displayDomain)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
+        let status = ConversationWebSourcesPresentation.statusText(fetched: source.fetched)
 
-            Text(verbatim: "·")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: source.displayDomain)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: true)
 
-            Text(verbatim: ConversationWebSourcesPresentation.statusText(fetched: source.fetched))
-                .font(.caption)
-                .foregroundStyle(source.fetched ? .secondary : .tertiary)
-                .lineLimit(1)
+                Text(verbatim: status)
+                    .font(.caption)
+                    .foregroundStyle(source.fetched ? .secondary : .tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } else {
+            HStack(spacing: 5) {
+                Text(verbatim: source.displayDomain)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .layoutPriority(0)
+
+                Text(verbatim: "·")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+
+                Text(verbatim: status)
+                    .font(.caption)
+                    .foregroundStyle(source.fetched ? .secondary : .tertiary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
+            }
         }
     }
 }

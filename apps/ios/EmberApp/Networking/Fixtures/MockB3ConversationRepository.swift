@@ -281,7 +281,7 @@ actor MockB3ConversationRepository: LiveConversationServiceProtocol {
                 ),
                 (
                     "Check whether VoiceOver announces source counts and read status cleanly.",
-                    "[SIMULATED] Each source row merges title, display domain, read/searched status, and publication date into a single link label.",
+                    "[SIMULATED] Each source row merges title, display domain, read/searched status, and publication date into a single link label. Read [Swift Docs](https://www.swift.org/documentation/) directly in chat.",
                     UUID(uuidString: "00000000-0000-4000-8000-00000000b512")!
                 ),
                 (

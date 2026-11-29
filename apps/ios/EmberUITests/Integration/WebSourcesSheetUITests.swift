@@ -217,7 +217,45 @@ final class WebSourcesSheetUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(row1.frame.height, 44)
         XCTAssertTrue(row1.label.contains("已阅读"))
         XCTAssertTrue(row2.label.contains("搜索结果"))
+        XCTAssertTrue(sheet.staticTexts["已阅读"].exists)
+        XCTAssertTrue(sheet.staticTexts["搜索结果"].exists)
         capture(app, name: "web-sources-sheet-zh-dark-AX")
+    }
+
+    func testOrdinaryChatMarkdownLinkOpensAndDismissesInAppSafari() {
+        let app = XCUIApplication()
+        launch(
+            app,
+            arguments: [
+                "--ember-mock-chat-tasks",
+                "--ember-mock-chat-tasks-reset",
+                "--ember-mock-web-sources",
+            ],
+            locale: "en"
+        )
+
+        let timeline = app.scrollViews["conversation-timeline"]
+        XCTAssertTrue(timeline.waitForExistence(timeout: 12))
+
+        let markdownLink = timeline.links["Swift Docs"].firstMatch
+        XCTAssertTrue(markdownLink.waitForExistence(timeout: 10))
+        XCTAssertTrue(markdownLink.isHittable)
+        markdownLink.tap()
+
+        let safariBar = app.otherElements["TopBrowserBar"]
+        XCTAssertTrue(safariBar.waitForExistence(timeout: 10), "Tapping ordinary chat Markdown link must open SFSafariViewController.")
+        let safariClose = safariDismissButton(in: app)
+        XCTAssertTrue(safariClose.waitForExistence(timeout: 5))
+
+        safariClose.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+
+        let safariDismissed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"),
+            object: safariBar
+        )
+        wait(for: [safariDismissed], timeout: 8)
+        XCTAssertTrue(timeline.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["conversation-composer-input"].waitForExistence(timeout: 5))
     }
 
     private func safariDismissButton(in app: XCUIApplication) -> XCUIElement {

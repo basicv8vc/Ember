@@ -15,7 +15,11 @@ final class SessionTaskStore {
     private let pageSize: Int
     private var generation: UInt64 = 0
 
-    private(set) var tasksByID: [UUID: SessionTaskDTO] = [:]
+    private(set) var tasksByID: [UUID: SessionTaskDTO] = [:] {
+        didSet {
+            rebuildDerivedTaskCaches()
+        }
+    }
     private(set) var eventsByTaskID: [UUID: [SessionTaskEventDTO]] = [:]
     private(set) var resultsByTaskID: [UUID: SessionTaskResultDTO] = [:]
     private(set) var artifactsByTaskID: [UUID: [TaskArtifactItemDTO]] = [:]
@@ -23,6 +27,7 @@ final class SessionTaskStore {
     private(set) var missingTaskIDs: Set<UUID> = []
     private(set) var eventsUnavailableTaskIDs: Set<UUID> = []
     private(set) var artifactsUnavailableTaskIDs: Set<UUID> = []
+    private var resultsUnavailableTaskIDs: Set<UUID> = []
     private(set) var loadingDetailTaskIDs: Set<UUID> = []
     private(set) var loadingArtifactsTaskIDs: Set<UUID> = []
     private(set) var downloadingArtifactIDs: Set<UUID> = []
@@ -42,6 +47,14 @@ final class SessionTaskStore {
     private(set) var artifactDownloadErrorByID: [UUID: String] = [:]
     private(set) var cancelErrorByTaskID: [UUID: String] = [:]
 
+    private(set) var orderedTasks: [SessionTaskDTO] = []
+    private var needsInterventionTasks: [SessionTaskDTO] = []
+    private var inProgressTasks: [SessionTaskDTO] = []
+    private var completedTasks: [SessionTaskDTO] = []
+    private(set) var needsInterventionCount: Int = 0
+    private(set) var inProgressCount: Int = 0
+    private(set) var derivedCacheRebuildCount: Int = 0
+
     init(repository: (any SessionTaskRepositoryProtocol)? = nil, pageSize: Int = 50) {
         self.repository = repository
         self.pageSize = min(max(pageSize, 1), 50)
@@ -51,28 +64,61 @@ final class SessionTaskStore {
     var isMockOnly: Bool { repository?.isMockOnly ?? false }
     var supportsPythonTaskSubmission: Bool { repository?.supportsPythonTaskSubmission ?? false }
 
-    var orderedTasks: [SessionTaskDTO] {
-        tasksByID.values.sorted { lhs, rhs in
-            if lhs.updatedDate != rhs.updatedDate {
-                return lhs.updatedDate > rhs.updatedDate
-            }
-            if lhs.createdAt != rhs.createdAt {
-                return lhs.createdAt > rhs.createdAt
-            }
-            return lhs.taskID.uuidString < rhs.taskID.uuidString
+    func tasks(in group: SessionTaskStatusGroup) -> [SessionTaskDTO] {
+        switch group {
+        case .needsIntervention: needsInterventionTasks
+        case .inProgress: inProgressTasks
+        case .completed: completedTasks
         }
     }
 
-    func tasks(in group: SessionTaskStatusGroup) -> [SessionTaskDTO] {
-        orderedTasks.filter { $0.status.sessionGroup == group }
-    }
+    private func rebuildDerivedTaskCaches() {
+        derivedCacheRebuildCount &+= 1
+        let sorted = tasksByID.values
+            .map { (task: $0, updatedDate: $0.updatedDate) }
+            .sorted { lhs, rhs in
+                if lhs.updatedDate != rhs.updatedDate {
+                    return lhs.updatedDate > rhs.updatedDate
+                }
+                if lhs.task.createdAt != rhs.task.createdAt {
+                    return lhs.task.createdAt > rhs.task.createdAt
+                }
+                return lhs.task.taskID.uuidString < rhs.task.taskID.uuidString
+            }
+            .map(\.task)
 
-    var needsInterventionCount: Int {
-        tasks(in: .needsIntervention).count
-    }
+        var intervention: [SessionTaskDTO] = []
+        var active: [SessionTaskDTO] = []
+        var done: [SessionTaskDTO] = []
+        for task in sorted {
+            switch task.status.sessionGroup {
+            case .needsIntervention:
+                intervention.append(task)
+            case .inProgress:
+                active.append(task)
+            case .completed:
+                done.append(task)
+            }
+        }
 
-    var inProgressCount: Int {
-        tasks(in: .inProgress).count
+        if orderedTasks != sorted {
+            orderedTasks = sorted
+        }
+        if needsInterventionTasks != intervention {
+            needsInterventionTasks = intervention
+        }
+        if inProgressTasks != active {
+            inProgressTasks = active
+        }
+        if completedTasks != done {
+            completedTasks = done
+        }
+        if needsInterventionCount != intervention.count {
+            needsInterventionCount = intervention.count
+        }
+        if inProgressCount != active.count {
+            inProgressCount = active.count
+        }
     }
 
     func isMock(_ task: SessionTaskDTO?, result: SessionTaskResultDTO? = nil) -> Bool {
@@ -83,7 +129,7 @@ final class SessionTaskStore {
         referencedTaskIDs: Set<UUID> = [],
         referencedResultTaskIDs: Set<UUID> = []
     ) async {
-        guard let repository else { return }
+        guard let repository, !Task.isCancelled else { return }
         let startGeneration = generation
         isLoadingList = true
         listErrorMessage = nil
@@ -108,52 +154,55 @@ final class SessionTaskStore {
                 seedKnownUnavailableResult(for: task)
                 fetchedIDs.insert(task.taskID)
             }
-            nextTasksCursor = (page.nextAfter?.isEmpty == false) ? page.nextAfter : nil
-            hasMoreTasks = page.hasMore ?? false
+            setNextTasksCursor((page.nextAfter?.isEmpty == false) ? page.nextAfter : nil)
+            setHasMoreTasks(page.hasMore ?? false)
         } catch is CancellationError {
             return
         } catch let error as SessionTaskRepositoryError where error == .endpointNotReady {
             guard generation == startGeneration else { return }
             listEndpointUnavailable = true
-            nextTasksCursor = nil
-            hasMoreTasks = false
+            setNextTasksCursor(nil)
+            setHasMoreTasks(false)
         } catch {
             guard generation == startGeneration else { return }
             listErrorMessage = String(localized: "tasks.error.list_load", table: "Conversation")
         }
 
-        if listFetchSucceeded {
-            // Preserve chat-referenced tasks that will be refreshed individually below while replacing stale list pages.
-            let preservedReferenced = tasksByID.filter { referencedTaskIDs.contains($0.key) && fetchedTasksByID[$0.key] == nil }
-            tasksByID = preservedReferenced.merging(fetchedTasksByID) { _, latest in latest }
-        }
+            if listFetchSucceeded {
+                // Preserve chat-referenced tasks that will be refreshed individually below while replacing stale list pages.
+                let preservedReferenced = tasksByID.filter { referencedTaskIDs.contains($0.key) && fetchedTasksByID[$0.key] == nil }
+                let merged = preservedReferenced.merging(fetchedTasksByID) { _, latest in latest }
+                if tasksByID != merged {
+                    tasksByID = merged
+                }
+            }
 
-        let remainingIDs = Array(referencedTaskIDs.subtracting(fetchedIDs))
-        await runBoundedConcurrency(for: remainingIDs, generation: startGeneration) { [weak self] taskID in
-            guard let self else { return }
-            await self.refreshSingleTask(taskID, using: repository, generation: startGeneration)
-        }
-        guard generation == startGeneration, !Task.isCancelled else { return }
+            let remainingIDs = Array(referencedTaskIDs.subtracting(fetchedIDs))
+            await runBoundedConcurrency(for: remainingIDs, generation: startGeneration) { [weak self] taskID in
+                guard let self else { return }
+                await self.refreshSingleTask(taskID, using: repository, generation: startGeneration)
+            }
+            guard generation == startGeneration, !Task.isCancelled else { return }
 
-        let candidateResultIDs = referencedResultTaskIDs.union(
-            tasksByID.values.filter { $0.status.isTerminal }.map(\.taskID)
-        ).filter { shouldFetchResult(for: $0) }
-        await runBoundedConcurrency(for: Array(candidateResultIDs), generation: startGeneration) { [weak self] taskID in
-            guard let self else { return }
-            await self.refreshResult(taskID, using: repository, generation: startGeneration)
-        }
-        guard generation == startGeneration, !Task.isCancelled else { return }
+            let candidateResultIDs = referencedResultTaskIDs.union(
+                tasksByID.values.filter { $0.status.isTerminal }.map(\.taskID)
+            ).filter { shouldFetchResult(for: $0) }
+            await runBoundedConcurrency(for: Array(candidateResultIDs), generation: startGeneration) { [weak self] taskID in
+                guard let self else { return }
+                await self.refreshResult(taskID, using: repository, generation: startGeneration)
+            }
+            guard generation == startGeneration, !Task.isCancelled else { return }
 
-        let terminalPythonIDs = tasksByID.values.filter { task in
-            task.status.isTerminal &&
-            (task.kind == .pythonAgent || task.kind == .pythonSandbox) &&
-            artifactsByTaskID[task.taskID] == nil &&
-            !artifactsUnavailableTaskIDs.contains(task.taskID)
-        }.map(\.taskID)
-        await runBoundedConcurrency(for: terminalPythonIDs, generation: startGeneration) { [weak self] taskID in
-            guard let self else { return }
-            await self.refreshArtifacts(taskID, using: repository, generation: startGeneration)
-        }
+            let terminalPythonIDs = tasksByID.values.filter { task in
+                task.status.isTerminal &&
+                (task.kind == .pythonAgent || task.kind == .pythonSandbox) &&
+                artifactsByTaskID[task.taskID] == nil &&
+                !artifactsUnavailableTaskIDs.contains(task.taskID)
+            }.map(\.taskID)
+            await runBoundedConcurrency(for: terminalPythonIDs, generation: startGeneration) { [weak self] taskID in
+                guard let self else { return }
+                await self.refreshArtifacts(taskID, using: repository, generation: startGeneration, trackLoading: false)
+            }
     }
 
     private func runBoundedConcurrency(
@@ -206,26 +255,29 @@ final class SessionTaskStore {
 
         do {
             let page = try await repository.listTasks(after: cursor, limit: pageSize)
-            guard generation == startGeneration else { return }
+            guard generation == startGeneration, !Task.isCancelled else { return }
+            var mergedTasksByID = tasksByID
             for task in page.tasks {
-                tasksByID[task.taskID] = task
+                mergedTasksByID[task.taskID] = task
                 missingTaskIDs.remove(task.taskID)
                 seedKnownUnavailableResult(for: task)
             }
+            if tasksByID != mergedTasksByID {
+                tasksByID = mergedTasksByID
+            }
             let nextCursor = (page.nextAfter?.isEmpty == false) ? page.nextAfter : nil
             if page.tasks.isEmpty || nextCursor == cursor {
-                nextTasksCursor = nil
-                hasMoreTasks = false
+                setNextTasksCursor(nil)
+                setHasMoreTasks(false)
             } else {
-                nextTasksCursor = nextCursor
-                hasMoreTasks = page.hasMore ?? false
+                setNextTasksCursor(nextCursor)
+                setHasMoreTasks(page.hasMore ?? false)
             }
 
-            let terminalIDs = page.tasks.filter { $0.status.isTerminal }.map(\.taskID)
-            for taskID in terminalIDs {
-                guard generation == startGeneration, !Task.isCancelled else { return }
-                guard shouldFetchResult(for: taskID) else { continue }
-                await refreshResult(taskID, using: repository, generation: startGeneration)
+            let terminalIDs = page.tasks.filter { $0.status.isTerminal && shouldFetchResult(for: $0.taskID) }.map(\.taskID)
+            await runBoundedConcurrency(for: terminalIDs, generation: startGeneration) { [weak self] taskID in
+                guard let self else { return }
+                await self.refreshResult(taskID, using: repository, generation: startGeneration)
             }
         } catch is CancellationError {
             return
@@ -259,6 +311,7 @@ final class SessionTaskStore {
         let startGeneration = generation
         if !silent {
             loadingDetailTaskIDs.insert(taskID)
+            resultsUnavailableTaskIDs.remove(taskID)
         }
         detailErrorByTaskID[taskID] = nil
         defer {
@@ -383,7 +436,9 @@ final class SessionTaskStore {
 
     func clear() {
         generation &+= 1
-        tasksByID.removeAll()
+        if !tasksByID.isEmpty {
+            tasksByID.removeAll()
+        }
         eventsByTaskID.removeAll()
         resultsByTaskID.removeAll()
         artifactsByTaskID.removeAll()
@@ -391,6 +446,7 @@ final class SessionTaskStore {
         missingTaskIDs.removeAll()
         eventsUnavailableTaskIDs.removeAll()
         artifactsUnavailableTaskIDs.removeAll()
+        resultsUnavailableTaskIDs.removeAll()
         loadingDetailTaskIDs.removeAll()
         loadingArtifactsTaskIDs.removeAll()
         downloadingArtifactIDs.removeAll()
@@ -538,6 +594,18 @@ final class SessionTaskStore {
         }
     }
 
+    private func setNextTasksCursor(_ cursor: String?) {
+        if nextTasksCursor != cursor {
+            nextTasksCursor = cursor
+        }
+    }
+
+    private func setHasMoreTasks(_ hasMore: Bool) {
+        if hasMoreTasks != hasMore {
+            hasMoreTasks = hasMore
+        }
+    }
+
     private func refreshSingleTask(
         _ taskID: UUID,
         using repository: any SessionTaskRepositoryProtocol,
@@ -546,12 +614,25 @@ final class SessionTaskStore {
         do {
             let detail = try await repository.fetchTask(id: taskID)
             guard generation == startGeneration else { return }
-            tasksByID[taskID] = detail.summary
+            if tasksByID[taskID] != detail.summary {
+                tasksByID[taskID] = detail.summary
+            }
             missingTaskIDs.remove(taskID)
-            detailErrorByTaskID[taskID] = nil
+            if detailErrorByTaskID[taskID] != nil {
+                detailErrorByTaskID[taskID] = nil
+            }
             if let embeddedResult = detail.asResultDTO {
-                resultsByTaskID[taskID] = embeddedResult
-                resultErrorByTaskID[taskID] = nil
+                if embeddedResult.resultState == .available {
+                    resultsUnavailableTaskIDs.remove(taskID)
+                } else if embeddedResult.resultState == .unavailable {
+                    resultsUnavailableTaskIDs.insert(taskID)
+                }
+                if resultsByTaskID[taskID] != embeddedResult {
+                    resultsByTaskID[taskID] = embeddedResult
+                }
+                if resultErrorByTaskID[taskID] != nil {
+                    resultErrorByTaskID[taskID] = nil
+                }
             }
         } catch is CancellationError {
             return
@@ -566,21 +647,31 @@ final class SessionTaskStore {
     }
 
     private func seedKnownUnavailableResult(for task: SessionTaskDTO) {
-        guard task.status.isTerminal,
-              task.resultState == .unavailable,
+        guard task.status.isTerminal else { return }
+        if task.resultState == .available {
+            resultsUnavailableTaskIDs.remove(task.taskID)
+            return
+        }
+        guard task.resultState == .unavailable,
               resultsByTaskID[task.taskID]?.resultState != .available
         else { return }
-        resultsByTaskID[task.taskID] = SessionTaskResultDTO(
+        resultsUnavailableTaskIDs.insert(task.taskID)
+        let unavailable = SessionTaskResultDTO(
             taskID: task.taskID,
             taskStatus: task.status,
             resultState: .unavailable,
             result: nil
         )
-        resultErrorByTaskID[task.taskID] = nil
+        if resultsByTaskID[task.taskID] != unavailable {
+            resultsByTaskID[task.taskID] = unavailable
+        }
+        if resultErrorByTaskID[task.taskID] != nil {
+            resultErrorByTaskID[task.taskID] = nil
+        }
     }
 
     private func shouldFetchResult(for taskID: UUID) -> Bool {
-        if resultsByTaskID[taskID]?.resultState == .available {
+        if resultsByTaskID[taskID]?.resultState == .available || resultsUnavailableTaskIDs.contains(taskID) {
             return false
         }
         if let task = tasksByID[taskID] {
@@ -602,14 +693,28 @@ final class SessionTaskStore {
         do {
             let result = try await repository.fetchResult(taskID: taskID)
             guard generation == startGeneration else { return }
-            resultsByTaskID[taskID] = result
-            resultErrorByTaskID[taskID] = nil
+            if result.resultState == .available {
+                resultsUnavailableTaskIDs.remove(taskID)
+            } else if result.resultState == .unavailable {
+                resultsUnavailableTaskIDs.insert(taskID)
+            }
+            if resultsByTaskID[taskID] != result {
+                resultsByTaskID[taskID] = result
+            }
+            if resultErrorByTaskID[taskID] != nil {
+                resultErrorByTaskID[taskID] = nil
+            }
         } catch is CancellationError {
             return
         } catch let error as SessionTaskRepositoryError where error == .notFound {
             // Unavailable or endpoint not yet populated for this task.
             guard generation == startGeneration else { return }
-            resultErrorByTaskID[taskID] = nil
+            if tasksByID[taskID]?.status.isTerminal == true {
+                resultsUnavailableTaskIDs.insert(taskID)
+            }
+            if resultErrorByTaskID[taskID] != nil {
+                resultErrorByTaskID[taskID] = nil
+            }
         } catch {
             guard generation == startGeneration else { return }
             resultErrorByTaskID[taskID] = String(localized: "tasks.error.result_load", table: "Conversation")
@@ -619,12 +724,17 @@ final class SessionTaskStore {
     private func refreshArtifacts(
         _ taskID: UUID,
         using repository: any SessionTaskRepositoryProtocol,
-        generation startGeneration: UInt64
+        generation startGeneration: UInt64,
+        trackLoading: Bool = true
     ) async {
-        loadingArtifactsTaskIDs.insert(taskID)
-        artifactListErrorByTaskID[taskID] = nil
+        if trackLoading {
+            loadingArtifactsTaskIDs.insert(taskID)
+        }
+        if artifactListErrorByTaskID[taskID] != nil {
+            artifactListErrorByTaskID[taskID] = nil
+        }
         defer {
-            if generation == startGeneration {
+            if trackLoading, generation == startGeneration {
                 loadingArtifactsTaskIDs.remove(taskID)
             }
         }
@@ -633,14 +743,20 @@ final class SessionTaskStore {
             let list = try await repository.fetchArtifacts(taskID: taskID)
             guard generation == startGeneration else { return }
             artifactsUnavailableTaskIDs.remove(taskID)
-            artifactsByTaskID[taskID] = list.artifacts
-            artifactListErrorByTaskID[taskID] = nil
+            if artifactsByTaskID[taskID] != list.artifacts {
+                artifactsByTaskID[taskID] = list.artifacts
+            }
+            if artifactListErrorByTaskID[taskID] != nil {
+                artifactListErrorByTaskID[taskID] = nil
+            }
         } catch is CancellationError {
             return
         } catch SessionTaskRepositoryError.notFound, SessionTaskRepositoryError.endpointNotReady {
             guard generation == startGeneration else { return }
             artifactsUnavailableTaskIDs.insert(taskID)
-            artifactListErrorByTaskID[taskID] = nil
+            if artifactListErrorByTaskID[taskID] != nil {
+                artifactListErrorByTaskID[taskID] = nil
+            }
         } catch {
             guard generation == startGeneration else { return }
             artifactListErrorByTaskID[taskID] = String(localized: "tasks.artifacts.list_failed", table: "Conversation")

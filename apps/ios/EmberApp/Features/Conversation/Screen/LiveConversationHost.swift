@@ -37,6 +37,7 @@ final class LiveConversationHostModel {
     private var streamTask: Task<Void, Never>?
     private var taskObserverTask: Task<Void, Never>?
     private var conversationRefreshTask: Task<Void, Never>?
+    private var conversationRefreshToken: UUID?
     private var scheduleArrivalTask: Task<Void, Never>?
     private var currentPollSessionID = UUID()
     private var currentStreamSessionID = UUID()
@@ -1012,7 +1013,9 @@ final class LiveConversationHostModel {
 
         do {
             let loaded = try await repository.load()
-            snapshot = loaded
+            if snapshot != loaded {
+                snapshot = loaded
+            }
             refreshErrorMessage = nil
             await syncTasksFromCloud(snapshot: loaded)
         } catch let error as AuthError where error.requiresNewSignIn || error == .accessDenied {
@@ -1023,14 +1026,19 @@ final class LiveConversationHostModel {
     }
 
     func refreshTasks() async {
-        guard !requiresSignIn, taskStore.hasRepository else { return }
+        guard !Task.isCancelled, !requiresSignIn, taskStore.hasRepository else { return }
         await taskStore.syncReferences(from: snapshot)
     }
 
     func handleTabSelection(_ tab: RootTab) async {
+        guard !Task.isCancelled else { return }
         switch tab {
         case .chat:
             if canPerformBackgroundRefresh {
+                if let inFlight = conversationRefreshTask {
+                    _ = await inFlight.value
+                    return
+                }
                 await refreshConversationAndTasks()
             } else {
                 await refreshTasks()
@@ -1053,6 +1061,7 @@ final class LiveConversationHostModel {
     func refreshConversationAndTasks() async {
         if let inFlight = conversationRefreshTask {
             _ = await inFlight.value
+            guard !Task.isCancelled else { return }
         }
         if profile == nil,
            !requiresSignIn,
@@ -1070,14 +1079,17 @@ final class LiveConversationHostModel {
             return
         }
         let expectedGeneration = sessionGeneration
+        let token = UUID()
+        conversationRefreshToken = token
         let task = Task { [weak self] in
             guard let self else { return }
             await performControlledConversationRefresh(expectedGeneration: expectedGeneration)
         }
         conversationRefreshTask = task
         _ = await task.value
-        if sessionGeneration == expectedGeneration {
+        if sessionGeneration == expectedGeneration, conversationRefreshToken == token {
             conversationRefreshTask = nil
+            conversationRefreshToken = nil
         }
     }
 
@@ -1101,11 +1113,14 @@ final class LiveConversationHostModel {
     private func scheduleForegroundRefresh() {
         guard conversationRefreshTask == nil, canPerformBackgroundRefresh else { return }
         let expectedGeneration = sessionGeneration
+        let token = UUID()
+        conversationRefreshToken = token
         conversationRefreshTask = Task { [weak self] in
             guard let self else { return }
             await performControlledConversationRefresh(expectedGeneration: expectedGeneration)
-            if sessionGeneration == expectedGeneration {
+            if sessionGeneration == expectedGeneration, conversationRefreshToken == token {
                 conversationRefreshTask = nil
+                conversationRefreshToken = nil
             }
         }
     }
@@ -1114,19 +1129,24 @@ final class LiveConversationHostModel {
         expectedGeneration: UInt64,
         rearmSchedules: Bool = true
     ) async {
-        guard sessionGeneration == expectedGeneration, canPerformBackgroundRefresh else { return }
+        guard sessionGeneration == expectedGeneration,
+              !Task.isCancelled,
+              canPerformBackgroundRefresh else { return }
         do {
             let loaded = try await repository.load()
             guard sessionGeneration == expectedGeneration,
                   !Task.isCancelled,
                   canPerformBackgroundRefresh
             else { return }
-            snapshot = loaded
+            if snapshot != loaded {
+                snapshot = loaded
+            }
             refreshErrorMessage = nil
             if command == .idle, case .failed(_, retryable: true) = reply {
                 reply = .idle
             }
             await syncTasksFromCloud(snapshot: loaded)
+            guard sessionGeneration == expectedGeneration, !Task.isCancelled else { return }
             if rearmSchedules {
                 await refreshSchedulesAndArmArrival()
             }
@@ -1136,7 +1156,7 @@ final class LiveConversationHostModel {
             guard sessionGeneration == expectedGeneration else { return }
             applyAuthFailure(error)
         } catch {
-            guard sessionGeneration == expectedGeneration else { return }
+            guard sessionGeneration == expectedGeneration, !Task.isCancelled else { return }
             refreshErrorMessage = LiveConversationCopy.refreshUnavailable
             await syncTasksFromCloud(snapshot: snapshot)
         }
@@ -1947,7 +1967,9 @@ final class LiveConversationHostModel {
                           self.currentStreamSessionID == streamSessionID,
                           !Task.isCancelled,
                           !self.requiresSignIn else { return }
-                    self.snapshot = loaded
+                    if self.snapshot != loaded {
+                        self.snapshot = loaded
+                    }
                     await self.syncTasksFromCloud(snapshot: loaded)
                 } catch is CancellationError {
                     return
@@ -2059,7 +2081,9 @@ final class LiveConversationHostModel {
                             deltaCount: 0
                         )
                         Self.latencyLogger.info("turn_completed mode=poll e2e_ms=\(e2eMs, privacy: .public)")
-                        snapshot = loaded
+                        if snapshot != loaded {
+                            snapshot = loaded
+                        }
                         reply = .idle
                         status = nil
                         pollTask = nil
@@ -2221,48 +2245,52 @@ private struct SessionTaskPendingReferenceCard: View {
     }
 }
 
+@MainActor @Observable
+private final class LiveHostPresentationState {
+    var isShowingSidebar = false
+    var isSidebarAnimating = false
+    var isConfirmingSignOut = false
+    var isShowingMemorySheet = false
+    var isShowingSchedulesSheet = false
+    var isShowingFileImporter = false
+    var isShowingPhotoPicker = false
+    var isShowingCamera = false
+
+    func setSidebarAnimating(_ animating: Bool) {
+        if isSidebarAnimating != animating {
+            isSidebarAnimating = animating
+        }
+    }
+
+    func waitUntilSidebarSettles() async {
+        guard isSidebarAnimating else { return }
+        let deadline = ContinuousClock.now + .milliseconds(600)
+        while isSidebarAnimating, ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+    }
+}
+
 /// Reuses ConversationScreen, TaskInboxView, TaskActivityCard, OutcomeCard, and DesignSystem
 /// in a Chat + Tasks dual-tab shell behind Live authentication (and in `--ember-mock-chat-tasks`).
 struct LiveConversationHost: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var model: LiveConversationHostModel
-    @State private var isShowingSidebar = false
-    @State private var isConfirmingSignOut = false
-    @State private var isShowingMemorySheet = false
-    @State private var isShowingSchedulesSheet = false
-    @State private var isShowingFileImporter = false
-    @State private var isShowingPhotoPicker = false
-    @State private var isShowingCamera = false
-    @State private var selectedPhotoItems: [PhotosPickerItem] = []
-
-    private static var allowedAttachmentTypes: [UTType] {
-        [.item]
-    }
+    @State private var presentation = LiveHostPresentationState()
+    @State private var tabSelectionTask: Task<Void, Never>?
 
     init(model: LiveConversationHostModel) {
         _model = State(initialValue: model)
     }
 
-    // Only surface task counts actually known from the existing repository.
-    // Never imply that a failed/unavailable task list is live.
-    private var workSummary: ConversationWorkSummary? {
-        let store = model.taskStore
-        guard store.hasRepository,
-              !store.listEndpointUnavailable,
-              store.listErrorMessage == nil else { return nil }
-        return ConversationWorkSummary(
-            needsAttentionCount: store.needsInterventionCount,
-            activeCount: store.inProgressCount
-        )
-    }
-
     var body: some View {
+        @Bindable var bindablePresentation = presentation
         Group {
             if model.requiresSignIn {
                 signInView
             } else {
                 EmberSidebarContainer(
-                    isShowingSidebar: $isShowingSidebar,
+                    isShowingSidebar: $bindablePresentation.isShowingSidebar,
                     canSwipeOpenFromEdge: canSwipeOpenSidebarFromEdge,
                     selectedTab: model.selectedTab,
                     needsInterventionCount: model.taskStore.needsInterventionCount,
@@ -2274,23 +2302,30 @@ struct LiveConversationHost: View {
                     environmentBadge: model.environmentBadge,
                     canSignOut: !model.isSigningOut && !model.isSubmitting && !model.isLoading,
                     onOpenChat: {
-                        model.selectedTab = .chat
+                        if model.selectedTab != .chat {
+                            model.selectedTab = .chat
+                        }
                     },
                     onOpenTasks: {
-                        model.selectedTab = .tasks
+                        if model.selectedTab != .tasks {
+                            model.selectedTab = .tasks
+                        }
                     },
                     onOpenMemory: {
-                        isShowingMemorySheet = true
+                        presentation.isShowingMemorySheet = true
                     },
                     onOpenSchedules: {
-                        isShowingSchedulesSheet = true
+                        presentation.isShowingSchedulesSheet = true
                     },
                     onSignOut: {
-                        isConfirmingSignOut = true
+                        presentation.isConfirmingSignOut = true
+                    },
+                    onSidebarAnimationChanged: { isAnimating in
+                        presentation.setSidebarAnimating(isAnimating)
                     }
                 ) {
                     TabView(selection: $model.selectedTab) {
-                        chatTab
+                        LiveChatTabView(model: model, presentation: presentation)
                             .tabItem {
                                 Label(
                                     String(localized: "tab.chat", table: "Conversation"),
@@ -2299,7 +2334,7 @@ struct LiveConversationHost: View {
                             }
                             .tag(LiveConversationHostModel.RootTab.chat)
 
-                        tasksTab
+                        LiveTasksTabView(model: model, presentation: presentation)
                             .tabItem {
                                 Label(
                                     String(localized: "tab.tasks", table: "Conversation"),
@@ -2313,26 +2348,28 @@ struct LiveConversationHost: View {
             }
         }
         .background(EmberDesignTokens.groupedBackground.ignoresSafeArea())
-        .sheet(isPresented: $isShowingMemorySheet) {
+        .sheet(isPresented: $bindablePresentation.isShowingMemorySheet) {
             PersonalMemorySheetView(store: model.memoryStore)
         }
-        .sheet(isPresented: $isShowingSchedulesSheet) {
+        .sheet(isPresented: $bindablePresentation.isShowingSchedulesSheet) {
             ProactiveSchedulesSheetView(
                 store: model.scheduleStore,
                 onOpenChat: {
-                    isShowingSchedulesSheet = false
-                    model.selectedTab = .chat
+                    presentation.isShowingSchedulesSheet = false
+                    if model.selectedTab != .chat {
+                        model.selectedTab = .chat
+                    }
                 }
             )
         }
-        .onChange(of: isShowingSchedulesSheet) { _, isShowing in
+        .onChange(of: presentation.isShowingSchedulesSheet) { _, isShowing in
             if !isShowing {
                 Task { await model.handleSchedulesSheetDismissed() }
             }
         }
         .alert(
             Text("conversation.live.sign_out_confirm_title", tableName: "Conversation"),
-            isPresented: $isConfirmingSignOut
+            isPresented: $bindablePresentation.isConfirmingSignOut
         ) {
             Button(role: .cancel) {} label: {
                 Text("conversation.live.cancel", tableName: "Conversation")
@@ -2360,26 +2397,40 @@ struct LiveConversationHost: View {
             model.handleScenePhase(scenePhase)
             model.handleViewAppeared()
         }
-        .onDisappear { model.handleViewDisappeared() }
+        .onDisappear {
+            tabSelectionTask?.cancel()
+            tabSelectionTask = nil
+            model.handleViewDisappeared()
+        }
         .onChange(of: model.selectedTab) { _, newTab in
-            Task { await model.handleTabSelection(newTab) }
+            tabSelectionTask?.cancel()
+            let shouldWaitForSidebar = presentation.isShowingSidebar || presentation.isSidebarAnimating
+            tabSelectionTask = Task { @MainActor in
+                if shouldWaitForSidebar {
+                    await presentation.waitUntilSidebarSettles()
+                } else {
+                    await Task.yield()
+                }
+                guard !Task.isCancelled else { return }
+                await model.handleTabSelection(newTab)
+            }
         }
         .onChange(of: scenePhase) { _, newPhase in
             model.handleScenePhase(newPhase)
         }
         .onChange(of: model.requiresSignIn) { _, needsSignIn in
-            if needsSignIn { isShowingSidebar = false }
+            if needsSignIn { presentation.isShowingSidebar = false }
         }
     }
 
     private var canSwipeOpenSidebarFromEdge: Bool {
         guard !model.requiresSignIn,
-              !isShowingMemorySheet,
-              !isShowingSchedulesSheet,
-              !isConfirmingSignOut,
-              !isShowingFileImporter,
-              !isShowingPhotoPicker,
-              !isShowingCamera
+              !presentation.isShowingMemorySheet,
+              !presentation.isShowingSchedulesSheet,
+              !presentation.isConfirmingSignOut,
+              !presentation.isShowingFileImporter,
+              !presentation.isShowingPhotoPicker,
+              !presentation.isShowingCamera
         else {
             return false
         }
@@ -2439,8 +2490,31 @@ struct LiveConversationHost: View {
         }
         .padding()
     }
+}
 
-    private var chatTab: some View {
+private struct LiveChatTabView: View {
+    @Bindable var model: LiveConversationHostModel
+    @Bindable var presentation: LiveHostPresentationState
+    @State private var selectedPhotoItems: [PhotosPickerItem] = []
+
+    private static var allowedAttachmentTypes: [UTType] {
+        [.item]
+    }
+
+    // Only surface task counts actually known from the existing repository.
+    // Never imply that a failed/unavailable task list is live.
+    private var workSummary: ConversationWorkSummary? {
+        let store = model.taskStore
+        guard store.hasRepository,
+              !store.listEndpointUnavailable,
+              store.listErrorMessage == nil else { return nil }
+        return ConversationWorkSummary(
+            needsAttentionCount: store.needsInterventionCount,
+            activeCount: store.inProgressCount
+        )
+    }
+
+    var body: some View {
         NavigationStack(path: $model.chatNavigationPath) {
             LiveChatDraftHost(
                 state: model.screen,
@@ -2448,7 +2522,11 @@ struct LiveConversationHost: View {
                 requiresSignIn: model.requiresSignIn,
                 isMockMode: model.isMockMode,
                 workSummary: workSummary,
-                onOpenTasks: { model.selectedTab = .tasks },
+                onOpenTasks: {
+                    if model.selectedTab != .tasks {
+                        model.selectedTab = .tasks
+                    }
+                },
                 onConsumeRejectedDraft: { model.consumePendingRejectedDraftRestoration(id: $0) },
                 onSend: { text in Task { await model.send(text) } },
                 onRetry: { Task { await model.retry() } },
@@ -2456,13 +2534,13 @@ struct LiveConversationHost: View {
                 onDismissError: { model.dismissReplyError() },
                 onTakePhoto: {
                     if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                        isShowingCamera = true
+                        presentation.isShowingCamera = true
                     } else {
                         model.reportCameraUnavailable()
                     }
                 },
-                onChoosePhoto: { isShowingPhotoPicker = true },
-                onPickAttachment: { isShowingFileImporter = true },
+                onChoosePhoto: { presentation.isShowingPhotoPicker = true },
+                onPickAttachment: { presentation.isShowingFileImporter = true },
                 onRemoveAttachment: { model.removeAttachment($0) },
                 onRefresh: {
                     await model.refreshConversationAndTasks()
@@ -2475,7 +2553,7 @@ struct LiveConversationHost: View {
                 }
             )
             .photosPicker(
-                isPresented: $isShowingPhotoPicker,
+                isPresented: $presentation.isShowingPhotoPicker,
                 selection: $selectedPhotoItems,
                 maxSelectionCount: max(1, B3AttachmentLimits.maxAttachmentsPerMessage - model.stagedAttachments.count),
                 matching: .images
@@ -2497,22 +2575,22 @@ struct LiveConversationHost: View {
                     }
                 }
             }
-            .fullScreenCover(isPresented: $isShowingCamera) {
+            .fullScreenCover(isPresented: $presentation.isShowingCamera) {
                 CameraCaptureSheet(
                     onCapture: { image in
-                        isShowingCamera = false
+                        presentation.isShowingCamera = false
                         Task {
                             await model.attachUIImage(image, suggestedFilename: "camera_photo.jpg")
                         }
                     },
                     onCancel: {
-                        isShowingCamera = false
+                        presentation.isShowingCamera = false
                     }
                 )
                 .ignoresSafeArea()
             }
             .fileImporter(
-                isPresented: $isShowingFileImporter,
+                isPresented: $presentation.isShowingFileImporter,
                 allowedContentTypes: Self.allowedAttachmentTypes,
                 allowsMultipleSelection: false
             ) { result in
@@ -2538,7 +2616,7 @@ struct LiveConversationHost: View {
             Button {
                 Task { @MainActor in
                     await Task.yield()
-                    isShowingSidebar = true
+                    presentation.isShowingSidebar = true
                 }
             } label: {
                 Label {
@@ -2553,7 +2631,7 @@ struct LiveConversationHost: View {
 
             if model.scheduleStore.hasRepository {
                 Button {
-                    isShowingSchedulesSheet = true
+                    presentation.isShowingSchedulesSheet = true
                 } label: {
                     Label {
                         Text(schedulesMenuTitle)
@@ -2567,7 +2645,7 @@ struct LiveConversationHost: View {
 
             if model.memoryStore.hasRepository {
                 Button {
-                    isShowingMemorySheet = true
+                    presentation.isShowingMemorySheet = true
                 } label: {
                     Label {
                         Text(memoryMenuTitle)
@@ -2591,7 +2669,7 @@ struct LiveConversationHost: View {
                 Divider()
 
                 Button(role: .destructive) {
-                    isConfirmingSignOut = true
+                    presentation.isConfirmingSignOut = true
                 } label: {
                     Label {
                         Text("conversation.live.sign_out", tableName: "Conversation")
@@ -2803,8 +2881,13 @@ struct LiveConversationHost: View {
             return model.environmentBadge
         }
     }
+}
 
-    private var tasksTab: some View {
+private struct LiveTasksTabView: View {
+    @Bindable var model: LiveConversationHostModel
+    @Bindable var presentation: LiveHostPresentationState
+
+    var body: some View {
         NavigationStack(path: $model.tasksNavigationPath) {
             TaskInboxView(
                 store: model.taskStore,
@@ -2816,12 +2899,14 @@ struct LiveConversationHost: View {
                     Task { await model.setDeviceExecutorEnabled(enabled) }
                 },
                 onOpenChat: {
-                    model.selectedTab = .chat
+                    if model.selectedTab != .chat {
+                        model.selectedTab = .chat
+                    }
                 },
                 onOpenNavigationDirectory: {
                     Task { @MainActor in
                         await Task.yield()
-                        isShowingSidebar = true
+                        presentation.isShowingSidebar = true
                     }
                 },
                 onOpenTask: { taskID in

@@ -113,7 +113,7 @@ final class EmberSidebarUITests: XCTestCase {
         }
         XCTAssertTrue(cancelButton.waitForExistence(timeout: 10))
 
-        let edgeStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+        let edgeStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5))
         let edgeMid = app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))
         edgeStart.press(forDuration: 0.01, thenDragTo: edgeMid)
         XCTAssertFalse(chatItem.exists)
@@ -195,8 +195,8 @@ final class EmberSidebarUITests: XCTestCase {
         waitUntilMissing(chatItem)
 
         // P2: Drag starting in main content (x > 40pt) must NOT open Sidebar
-        let contentStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.16))
-        let contentEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: 0.16))
+        let contentStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.35))
+        let contentEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: 0.35))
         contentStart.press(forDuration: 0.01, thenDragTo: contentEnd)
         XCTAssertFalse(chatItem.exists, "Drag starting outside 40pt edge zone must not open Sidebar.")
         XCTAssertTrue(app.otherElements["conversation-home"].exists)

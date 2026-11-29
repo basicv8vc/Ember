@@ -1366,6 +1366,91 @@ final class LiveConversationHostTasksTests: XCTestCase {
         XCTAssertNil(model.pendingOutgoingText)
     }
 
+    func testRapidTabSwitchingCoalescesInFlightRefreshAndSkipsCancelledWrapper() async throws {
+        let messagesCalls = LockedInt(0)
+        let tasksCalls = LockedInt(0)
+        let inFlightMessagesEntered = DispatchSemaphore(value: 0)
+        let releaseInFlightMessages = DispatchSemaphore(value: 0)
+
+        register { request in
+            let path = request.url?.path ?? ""
+            if path == "/v1/conversations/\(AuthFixture.conversationID.uuidString.lowercased())/messages" {
+                let callNumber = messagesCalls.incrementAndGet()
+                if callNumber == 2 {
+                    inFlightMessagesEntered.signal()
+                    _ = releaseInFlightMessages.wait(timeout: .now() + .seconds(5))
+                    return .json(statusCode: 200, body: """
+                    {
+                      "conversation_id":"\(AuthFixture.conversationID.uuidString.lowercased())",
+                      "transcript_epoch":0,
+                      "messages":[
+                        {"message_id":"55555555-5555-4555-8555-555555555571",
+                         "sequence":1,"created_at":"2026-11-20T08:00:00Z",
+                         "kind":"ember","text":"Coalesced latest response",
+                         "model_label":"ember-alpha","simulated":false}
+                      ],
+                      "next_after":1,"has_more":false
+                    }
+                    """)
+                }
+                return .json(statusCode: 200, body: """
+                {
+                  "conversation_id":"\(AuthFixture.conversationID.uuidString.lowercased())",
+                  "transcript_epoch":0,
+                  "messages":[],
+                  "next_after":0,"has_more":false
+                }
+                """)
+            }
+            if path == "/v1/me/tasks" {
+                tasksCalls.increment()
+                return .json(statusCode: 200, body: "{\"tasks\":[]}")
+            }
+            return .json(statusCode: 404, body: "{}")
+        }
+
+        let model = try makeHostModel(directory: makeTempDirectory())
+        await model.start()
+        XCTAssertEqual(model.screen.timeline.count, 0)
+        XCTAssertEqual(messagesCalls.value, 1)
+        let tasksCallsAfterStart = tasksCalls.value
+
+        // A cancelled tab-selection wrapper (e.g., superseded during sidebar dismissal) must not trigger a tasks refresh.
+        let cancelledTasksTabWrapper = Task { @MainActor in
+            await Task.yield()
+            await model.handleTabSelection(.tasks)
+        }
+        cancelledTasksTabWrapper.cancel()
+        await cancelledTasksTabWrapper.value
+        XCTAssertEqual(tasksCalls.value, tasksCallsAfterStart)
+
+        // Start a Chat tab refresh, then trigger a rapid second Chat selection while the first is still in flight.
+        let firstChatTask = Task { @MainActor in
+            await model.handleTabSelection(.chat)
+        }
+        let entered = await Task.detached {
+            inFlightMessagesEntered.wait(timeout: .now() + .seconds(5)) == .success
+        }.value
+        XCTAssertTrue(entered)
+
+        let secondChatTask = Task { @MainActor in
+            await model.handleTabSelection(.chat)
+        }
+        await Task.yield()
+        releaseInFlightMessages.signal()
+
+        await firstChatTask.value
+        await secondChatTask.value
+
+        XCTAssertEqual(model.screen.timeline.count, 1)
+        XCTAssertNil(model.refreshErrorMessage)
+        XCTAssertEqual(
+            messagesCalls.value,
+            2,
+            "Rapid Chat->Tasks->Chat switching must coalesce onto the in-flight refresh rather than issuing duplicate /messages calls."
+        )
+    }
+
     private func makeHostModel(
         directory: URL,
         taskPollInterval: Duration = .seconds(2)
@@ -1441,5 +1526,12 @@ private final class LockedInt: @unchecked Sendable {
 
     func increment() {
         lock.withLock { storage += 1 }
+    }
+
+    func incrementAndGet() -> Int {
+        lock.withLock {
+            storage += 1
+            return storage
+        }
     }
 }

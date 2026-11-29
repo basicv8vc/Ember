@@ -148,7 +148,20 @@ export async function executeWebToolCallBatch(
   const settled = await Promise.all(
     calls.map(async (call): Promise<SettledWebToolEntry> => {
       if (call.name === WEB_FETCH_TOOL_NAME) {
-        const args = parseWebFetchToolArguments(call.arguments);
+        let args: ReturnType<typeof parseWebFetchToolArguments>;
+        try {
+          args = parseWebFetchToolArguments(call.arguments);
+        } catch (error) {
+          console.log(
+            JSON.stringify({
+              event: 'v2.web_tool.invalid_args',
+              tool: call.name,
+              round,
+              argsLength: call.arguments.length,
+            }),
+          );
+          throw error;
+        }
         const validation = validateWebFetchUrl(args.url);
         if (!validation.ok) {
           console.log(
@@ -211,7 +224,20 @@ export async function executeWebToolCallBatch(
         }
       }
 
-      const args = parseWebSearchToolArguments(call.arguments);
+      let args: ReturnType<typeof parseWebSearchToolArguments>;
+      try {
+        args = parseWebSearchToolArguments(call.arguments);
+      } catch (error) {
+        console.log(
+          JSON.stringify({
+            event: 'v2.web_tool.invalid_args',
+            tool: call.name,
+            round,
+            argsLength: call.arguments.length,
+          }),
+        );
+        throw error;
+      }
       const privacy = validateWebSearchQueryPrivacy(args.query, privacyContext);
       if (!privacy.ok) {
         console.log(

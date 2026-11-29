@@ -222,6 +222,15 @@ export class DeepSeekModelGateway implements ModelGateway {
         if (round === 0) {
           throw new ModelInputRefused('input_tokens_over_cap');
         }
+        console.log(
+          JSON.stringify({
+            event: 'v2.deepseek.invalid_output',
+            stage: 'input_tokens_over_cap',
+            round,
+            roundInputTokens,
+            maxInputTokens: MODEL_LIMITS.maxInputTokens,
+          }),
+        );
         throw new ModelGatewayFailure('model_invalid_output');
       }
       if (spentMicroUsd + roundWorstCaseCost > budgetCapMicroUsd) {
@@ -353,11 +362,30 @@ export class DeepSeekModelGateway implements ModelGateway {
         continue;
       }
 
-      const parsedOutput = parseConversationTurnChoice(step.choice, {
-        allowDelegation,
-        allowSavePersonalMemory,
-        allowCreateProactiveSchedule,
-      });
+      let parsedOutput: ConversationTurnOutput;
+      try {
+        parsedOutput = parseConversationTurnChoice(step.choice, {
+          allowDelegation,
+          allowSavePersonalMemory,
+          allowCreateProactiveSchedule,
+        });
+      } catch (error) {
+        console.log(
+          JSON.stringify({
+            event: 'v2.deepseek.invalid_output',
+            stage: 'parse_choice',
+            round,
+            canSearchThisRound,
+            finishReason: step.choice.finish_reason ?? null,
+            contentLength:
+              typeof step.choice.message.content === 'string'
+                ? step.choice.message.content.trim().length
+                : null,
+            toolNames: (step.choice.message.tool_calls ?? []).map((c) => c.function.name),
+          }),
+        );
+        throw error;
+      }
       const webEvidence = evidenceCollector.build();
       return Object.freeze({
         output: webEvidence !== undefined ? { ...parsedOutput, webEvidence } : parsedOutput,
@@ -367,6 +395,13 @@ export class DeepSeekModelGateway implements ModelGateway {
       });
     }
 
+    console.log(
+      JSON.stringify({
+        event: 'v2.deepseek.invalid_output',
+        stage: 'max_rounds_exceeded',
+        totalSearchCalls,
+      }),
+    );
     throw new ModelGatewayFailure('model_invalid_output');
   }
 
@@ -487,12 +522,28 @@ export class DeepSeekModelGateway implements ModelGateway {
     try {
       payload = await response.json();
     } catch {
+      console.log(
+        JSON.stringify({
+          event: 'v2.deepseek.invalid_output',
+          stage: 'json_parse',
+          status: response.status,
+          modelId: this.#modelId,
+        }),
+      );
       throw new ModelGatewayFailure('model_invalid_output');
     }
 
     const parsed = completionSchema.safeParse(payload);
 
     if (!parsed.success) {
+      console.log(
+        JSON.stringify({
+          event: 'v2.deepseek.invalid_output',
+          stage: 'schema_parse',
+          modelId: this.#modelId,
+          issues: parsed.error.issues.slice(0, 3).map((i) => ({ path: i.path, code: i.code })),
+        }),
+      );
       throw new ModelGatewayFailure('model_invalid_output');
     }
 

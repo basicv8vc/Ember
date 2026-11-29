@@ -68,6 +68,12 @@ Development velocity is a first-class engineering objective.
 - For iOS, use the installed Xcode toolchain and the relevant scheme/test selection (`-only-testing:`). Build before integration tests that consume generated distribution files.
 - Do not repeatedly execute expensive checks on unchanged code.
 
+## Tool & shell hygiene
+
+- Read files with built-in file-reading tools (`read_file` with line ranges) instead of `cat`, `head`, `tail`, `sed`, `awk`, or inline scripts.
+- For read-only checks, run parallel single commands without shell operators (`|`, `&&`, `||`, `;`, `>`, `2>/dev/null`) — e.g., separate `git status`, `git diff`, `git log -n 10`, `ls`, `du`, `ps`.
+- For simple workspace text search or file listing, prefer `grep -rn` or `git ls-files` over `rg` or `find` when sufficient.
+
 ## Safety and reporting
 
 - Do not deploy cloud resources, run paid-provider canaries, migrate production data, change secrets, or expand network/security permissions without explicit approval. Use isolated local/QA environments.

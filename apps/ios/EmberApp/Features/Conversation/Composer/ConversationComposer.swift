@@ -216,7 +216,7 @@ struct ConversationComposer: View {
 
     private var floatingComposerBar: some View {
         EmberGlassGroup(spacing: 10) {
-            HStack(alignment: .bottom, spacing: 8) {
+            HStack(alignment: .bottom, spacing: 10) {
                 if onPickAttachment != nil {
                     attachmentTriggerButton
                 }
@@ -232,16 +232,12 @@ struct ConversationComposer: View {
             isAttachmentMenuPresented.toggle()
         } label: {
             Image(systemName: "plus")
-                .font(.title3.weight(.medium))
+                .font(.system(size: 19, weight: .medium))
                 .foregroundStyle(.primary)
-                .frame(width: 42, height: 42)
-                .background(EmberDesignTokens.chatPaper, in: Circle())
-                .overlay {
-                    Circle().strokeBorder(EmberDesignTokens.chatHairline, lineWidth: 1)
-                }
+                .frame(width: 46, height: 46)
+                .emberGlassCircleSurface(interactive: true)
                 .anchorPreference(key: ConversationAttachmentButtonAnchorKey.self, value: .bounds) { $0 }
-                .frame(minWidth: EmberDesignTokens.minTapTarget, minHeight: EmberDesignTokens.minTapTarget)
-                .contentShape(Rectangle())
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         // Hide the underlying glass source while the morphed popover owns this spot.
@@ -277,16 +273,10 @@ struct ConversationComposer: View {
             .accessibilityIdentifier("conversation-composer-input")
 
             trailingActionButton
+                .padding(.trailing, 2)
         }
-        .frame(minHeight: EmberDesignTokens.minTapTarget)
-        .background(
-            EmberDesignTokens.chatPaper,
-            in: RoundedRectangle(cornerRadius: 22, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(EmberDesignTokens.chatHairline, lineWidth: 1)
-        }
+        .frame(minHeight: 46)
+        .emberGlassRoundedSurface(cornerRadius: 23, interactive: true)
     }
 
     @ViewBuilder
@@ -296,10 +286,10 @@ struct ConversationComposer: View {
             Button(action: sendIfPossible) {
                 Image(systemName: "arrow.up")
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(isEnabled ? EmberDesignTokens.chatActionForeground : Color.secondary)
+                    .foregroundStyle(isEnabled ? EmberDesignTokens.chatUserBubbleForeground : Color.secondary)
                     .frame(width: 34, height: 34)
                     .background(
-                        isEnabled ? EmberDesignTokens.chatActionFill : Color.primary.opacity(0.08),
+                        isEnabled ? EmberDesignTokens.chatUserBubble : Color.clear,
                         in: Circle()
                     )
                     .scaleEffect(isEnabled ? 1.0 : 0.94)

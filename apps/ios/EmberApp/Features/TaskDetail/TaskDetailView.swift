@@ -263,38 +263,46 @@ private struct SessionTaskDetailContent: View {
     }
 
     private func summaryCard(_ task: SessionTaskDTO) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(task.kind.localizedDisplayTitle)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Text(task.displayTitle)
-                        .font(.title3.weight(.semibold))
-                        .fixedSize(horizontal: false, vertical: true)
+        let glyph = EmberDotTaskGlyphBadge.descriptor(for: task.displayTitle, status: task.status)
+        return VStack(alignment: .center, spacing: 10) {
+            EmberDotTaskGlyphBadge(symbolName: glyph.symbol, tint: glyph.tint, size: 58)
+                .padding(.top, 4)
+
+            Text(task.displayTitle)
+                .font(.title3.weight(.semibold))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 6) {
+                if !task.status.isTerminal && task.status != .waitingApproval {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .accessibilityHidden(true)
                 }
-                Spacer(minLength: 8)
-                TaskStatusBadge(status: task.status)
+                Text(task.status.designSystemLabel)
+                    .font(.subheadline)
+                    .foregroundStyle(
+                        task.status == .waitingApproval
+                            ? EmberDesignTokens.dotNeedsAttentionAccent
+                            : .secondary
+                    )
             }
 
-            if let updatedAt = ConversationCardFormatting.date(from: task.updatedAt) {
+            if let summaryText = result?.result?.summaryText,
+               !summaryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(summaryText)
+                    .font(.body)
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 8)
+            } else if let updatedAt = ConversationCardFormatting.date(from: task.updatedAt) {
                 HStack(spacing: 5) {
                     Text("tasks.detail.updated_at", tableName: "Conversation")
                     Text(updatedAt, format: .dateTime.month(.abbreviated).day().hour().minute())
                 }
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-            }
-
-            if !task.status.isTerminal && task.status != .waitingApproval {
-                HStack(spacing: 6) {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .accessibilityHidden(true)
-                    Text("tasks.detail.live_updates_active", tableName: "Conversation")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                .padding(.top, 2)
             }
 
             if let detailError = store.detailErrorByTaskID[taskID] {
@@ -304,10 +312,12 @@ private struct SessionTaskDetailContent: View {
                     tone: .warning
                 )
             }
+
+            Divider()
+                .overlay(EmberDesignTokens.surfaceHairline)
+                .padding(.top, 6)
         }
-        .padding(EmberDesignTokens.standardSpacing)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .emberCardSurface(cornerRadius: EmberDesignTokens.cardCornerRadius)
+        .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("task-detail-summary")
     }
@@ -474,22 +484,10 @@ private struct SessionTaskDetailContent: View {
     }
 
     private func activitySection(for task: SessionTaskDTO) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("tasks.detail.activity_title", tableName: "Conversation")
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Progress")
                 .font(.headline)
-
-            if (task.status == .running || task.status == .queued),
-               let latestTitleKey = TaskDetailPresentation.latestEventTitleKey(in: events) {
-                HStack(spacing: 6) {
-                    Text("tasks.detail.progress_current_step", tableName: "Conversation")
-                        .foregroundStyle(.secondary)
-                    Text(LocalizedStringKey(latestTitleKey), tableName: "ConversationCards")
-                        .fontWeight(.semibold)
-                        .foregroundStyle(.primary)
-                }
-                .font(.subheadline)
-                .fixedSize(horizontal: false, vertical: true)
-            }
+                .foregroundStyle(.primary)
 
             if events.isEmpty {
                 Text(
@@ -501,14 +499,49 @@ private struct SessionTaskDetailContent: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             } else {
-                ConversationCardRenderer.ActivityEvents(
-                    events: events.map { $0.asTaskEventDTO() }
-                )
+                VStack(alignment: .leading, spacing: 16) {
+                    ForEach(Array(events.enumerated()), id: \.element.id) { index, event in
+                        let dto = event.asTaskEventDTO()
+                        let facts = ActivityEventRow.facts(for: dto)
+                        let isLatestActive = index == events.count - 1
+                            && !task.status.isTerminal
+                            && task.status != .waitingApproval
+
+                        HStack(alignment: .top, spacing: 12) {
+                            Group {
+                                if isLatestActive {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                } else {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundStyle(.primary)
+                                }
+                            }
+                            .frame(width: 22, height: 22, alignment: .center)
+                            .accessibilityHidden(true)
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(LocalizedStringKey(facts.titleKey), tableName: "ConversationCards")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .fixedSize(horizontal: false, vertical: true)
+
+                                if let occurredAt = ConversationCardFormatting.date(from: dto.occurredAt) {
+                                    Text(occurredAt, format: .dateTime.month(.abbreviated).day().hour().minute())
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("activity-event-\(dto.sequence)")
+                    }
+                }
             }
         }
-        .padding(EmberDesignTokens.standardSpacing)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .emberCardSurface(cornerRadius: EmberDesignTokens.cardCornerRadius)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("task-detail-timeline")
     }

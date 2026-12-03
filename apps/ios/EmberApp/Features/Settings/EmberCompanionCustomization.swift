@@ -1,0 +1,659 @@
+import Observation
+import SwiftUI
+
+enum EmberCompanionColorTone: String, CaseIterable, Identifiable, Sendable {
+    case original
+    case dotBlue
+    case warmYellow
+    case blossomPink
+    case limeGreen
+
+    var id: String { rawValue }
+
+    var ringColor: Color {
+        switch self {
+        case .original: Color(red: 0.84, green: 0.78, blue: 0.72)
+        case .dotBlue: Color(red: 0.24, green: 0.65, blue: 0.96)
+        case .warmYellow: Color(red: 0.96, green: 0.78, blue: 0.30)
+        case .blossomPink: Color(red: 0.90, green: 0.44, blue: 0.65)
+        case .limeGreen: Color(red: 0.66, green: 0.84, blue: 0.24)
+        }
+    }
+
+    var auraColor: Color {
+        switch self {
+        case .original: Color(red: 0.98, green: 0.62, blue: 0.30)
+        case .dotBlue: Color(red: 0.20, green: 0.62, blue: 1.0)
+        case .warmYellow: Color(red: 0.98, green: 0.78, blue: 0.24)
+        case .blossomPink: Color(red: 0.95, green: 0.45, blue: 0.70)
+        case .limeGreen: Color(red: 0.60, green: 0.86, blue: 0.26)
+        }
+    }
+
+    var hueRotationAngle: Angle {
+        switch self {
+        case .original: .degrees(0)
+        case .dotBlue: .degrees(195)
+        case .warmYellow: .degrees(18)
+        case .blossomPink: .degrees(-36)
+        case .limeGreen: .degrees(78)
+        }
+    }
+
+    var gradientColors: [Color] {
+        switch self {
+        case .original:
+            [
+                Color.white,
+                Color(red: 0.94, green: 0.95, blue: 0.99),
+                Color(red: 0.82, green: 0.84, blue: 0.92),
+            ]
+        case .dotBlue:
+            [
+                Color(red: 0.36, green: 0.64, blue: 1.0),
+                Color(red: 0.21, green: 0.48, blue: 0.95),
+                Color(red: 0.14, green: 0.34, blue: 0.82),
+            ]
+        case .warmYellow:
+            [
+                Color(red: 1.0, green: 0.89, blue: 0.46),
+                Color(red: 0.95, green: 0.76, blue: 0.26),
+                Color(red: 0.84, green: 0.62, blue: 0.14),
+            ]
+        case .blossomPink:
+            [
+                Color(red: 0.98, green: 0.60, blue: 0.78),
+                Color(red: 0.88, green: 0.40, blue: 0.64),
+                Color(red: 0.72, green: 0.24, blue: 0.50),
+            ]
+        case .limeGreen:
+            [
+                Color(red: 0.80, green: 0.94, blue: 0.42),
+                Color(red: 0.64, green: 0.82, blue: 0.24),
+                Color(red: 0.48, green: 0.66, blue: 0.14),
+            ]
+        }
+    }
+
+    var accessibilityName: String {
+        switch self {
+        case .original: "Warm Original"
+        case .dotBlue: "Dot Blue"
+        case .warmYellow: "Warm Yellow"
+        case .blossomPink: "Blossom Pink"
+        case .limeGreen: "Lime Green"
+        }
+    }
+}
+
+enum EmberCompanionCharacter: String, CaseIterable, Identifiable, Sendable {
+    // Ember 原创 3D 毛绒/玻璃主阵容
+    case mochiPuff
+    case sootBuddy
+    case plushEmber
+    case puffSpark
+    case glassSpirit
+
+    var id: String { rawValue }
+
+    static let roleCharacters: [EmberCompanionCharacter] = [
+        .mochiPuff,
+        .sootBuddy,
+        .plushEmber,
+        .puffSpark,
+        .glassSpirit,
+    ]
+
+    var imageAssetName: String {
+        switch self {
+        case .mochiPuff: "EmberMascotMochiPuff"
+        case .sootBuddy: "EmberMascotSootBuddy"
+        case .plushEmber: "EmberMascotPlushEmber"
+        case .puffSpark: "EmberMascotPuffSpark"
+        case .glassSpirit: "EmberMascotGlassSpirit"
+        }
+    }
+
+    var defaultPreviewTone: EmberCompanionColorTone {
+        .original
+    }
+
+    var accessibilityName: String {
+        switch self {
+        case .mochiPuff: "Toasted Mochi Puff"
+        case .sootBuddy: "Cozy Soot Buddy"
+        case .plushEmber: "Plush Ember"
+        case .puffSpark: "Puff & Spark"
+        case .glassSpirit: "Frosted Glass Spirit"
+        }
+    }
+
+    struct EyeLayoutSpec {
+        let leftX: CGFloat
+        let leftY: CGFloat
+        let rightX: CGFloat
+        let rightY: CGFloat
+        let width: CGFloat
+        let height: CGFloat
+        let amberRim: Bool
+    }
+
+    var eyeLayout: EyeLayoutSpec {
+        switch self {
+        case .mochiPuff:
+            EyeLayoutSpec(leftX: 0.3525, leftY: 0.4922, rightX: 0.6484, rightY: 0.4922, width: 0.070, height: 0.090, amberRim: false)
+        case .sootBuddy:
+            EyeLayoutSpec(leftX: 0.3780, leftY: 0.4180, rightX: 0.6220, rightY: 0.4180, width: 0.082, height: 0.112, amberRim: true)
+        case .plushEmber:
+            EyeLayoutSpec(leftX: 0.3867, leftY: 0.6162, rightX: 0.6123, rightY: 0.6162, width: 0.072, height: 0.100, amberRim: false)
+        case .puffSpark:
+            EyeLayoutSpec(leftX: 0.2949, leftY: 0.4525, rightX: 0.5361, rightY: 0.4525, width: 0.066, height: 0.090, amberRim: false)
+        case .glassSpirit:
+            EyeLayoutSpec(leftX: 0.3984, leftY: 0.6787, rightX: 0.5996, rightY: 0.6787, width: 0.048, height: 0.076, amberRim: false)
+        }
+    }
+}
+
+@MainActor
+@Observable
+final class EmberCompanionStore {
+    static let shared = EmberCompanionStore()
+
+    private enum Keys {
+        static let customName = "ember.companion.customName"
+        static let colorTone = "ember.companion.colorTone"
+        static let character = "ember.companion.character"
+    }
+
+    private let defaults: UserDefaults
+
+    var customName: String
+    var colorTone: EmberCompanionColorTone
+    var character: EmberCompanionCharacter
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.customName = defaults.string(forKey: Keys.customName) ?? ""
+        self.colorTone = defaults.string(forKey: Keys.colorTone)
+            .flatMap(EmberCompanionColorTone.init(rawValue:)) ?? .original
+        self.character = defaults.string(forKey: Keys.character)
+            .flatMap(EmberCompanionCharacter.init(rawValue:)) ?? .mochiPuff
+    }
+
+    func displayName(fallback: String) -> String {
+        let trimmed = customName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? fallback : trimmed
+    }
+
+    func save(
+        name: String,
+        colorTone: EmberCompanionColorTone,
+        character: EmberCompanionCharacter
+    ) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.customName = trimmed
+        self.colorTone = colorTone
+        self.character = character
+        defaults.set(trimmed, forKey: Keys.customName)
+        defaults.set(colorTone.rawValue, forKey: Keys.colorTone)
+        defaults.set(character.rawValue, forKey: Keys.character)
+    }
+}
+
+/// Renders Ember's living 3D plush/glass companion with organic idle breathing,
+/// natural random blinking, typing gaze tracking, thinking bounce/glow, and squish physics.
+struct EmberCompanionAvatarView: View {
+    let character: EmberCompanionCharacter
+    let colorTone: EmberCompanionColorTone
+    var size: CGFloat = 48
+    var isAnimated: Bool = true
+    var isThinking: Bool = false
+    var isUserTyping: Bool = false
+    var typingProgress: Double = 0
+    var pokeCount: Int = 0
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isSquished = false
+    @State private var blinkAmount: CGFloat = 0
+
+    private var shouldAnimate: Bool {
+        isAnimated && !reduceMotion
+    }
+
+    var body: some View {
+        Group {
+            if shouldAnimate {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                    let t = context.date.timeIntervalSinceReferenceDate
+                    animatedCharacter(time: t)
+                }
+            } else {
+                animatedCharacter(time: 0)
+            }
+        }
+        .frame(width: size, height: size)
+        .task(id: shouldAnimate) {
+            guard shouldAnimate else {
+                blinkAmount = 0
+                return
+            }
+            while !Task.isCancelled {
+                let waitMs = Int.random(in: 2600...5200)
+                try? await Task.sleep(for: .milliseconds(waitMs))
+                guard !Task.isCancelled else { break }
+
+                await performSingleBlink()
+
+                // Occasional natural double-blink (~22% chance)
+                if Int.random(in: 0..<9) < 2 {
+                    try? await Task.sleep(for: .milliseconds(130))
+                    guard !Task.isCancelled else { break }
+                    await performSingleBlink()
+                }
+            }
+        }
+        .onChange(of: pokeCount) { _, _ in
+            guard !reduceMotion else { return }
+            withAnimation(.spring(response: 0.16, dampingFraction: 0.45)) {
+                isSquished = true
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(160))
+                withAnimation(.spring(response: 0.36, dampingFraction: 0.52)) {
+                    isSquished = false
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    @MainActor
+    private func performSingleBlink() async {
+        withAnimation(.easeIn(duration: 0.065)) {
+            blinkAmount = 1.0
+        }
+        try? await Task.sleep(for: .milliseconds(75))
+        guard !Task.isCancelled else { return }
+        withAnimation(.easeOut(duration: 0.095)) {
+            blinkAmount = 0.0
+        }
+    }
+
+    private func animatedCharacter(time t: TimeInterval) -> some View {
+        let breathWave = shouldAnimate ? sin(t * (isThinking ? 5.2 : 2.1)) : 0
+        let swayWave = shouldAnimate ? sin(t * (isThinking ? 3.8 : 1.35)) : 0
+        let hopOffset: CGFloat = shouldAnimate
+            ? (isThinking ? -abs(sin(t * 4.4)) * size * 0.085 : sin(t * 2.1 - 0.6) * size * 0.028)
+            : 0
+
+        let squishX: CGFloat = isSquished ? 1.14 : (1.0 + CGFloat(breathWave) * (isThinking ? 0.042 : 0.022))
+        let squishY: CGFloat = isSquished ? 0.86 : (1.0 - CGFloat(breathWave) * (isThinking ? 0.042 : 0.022))
+        let typingTilt: Double = isUserTyping ? (typingProgress - 0.5) * 4.0 : 0
+        let tiltDegrees: Double = swayWave * (isThinking ? 5.2 : 2.2) + typingTilt
+        let auraOpacity: Double = isThinking
+            ? (0.28 + 0.16 * (breathWave * 0.5 + 0.5))
+            : (colorTone == .original ? 0.0 : 0.14)
+
+        return ZStack {
+            if auraOpacity > 0.01 {
+                Circle()
+                    .fill(colorTone.auraColor.opacity(auraOpacity))
+                    .frame(width: size * 0.86, height: size * 0.86)
+                    .blur(radius: size * 0.18)
+            }
+
+            characterContent(time: t)
+                .scaleEffect(x: squishX, y: squishY, anchor: .bottom)
+                .rotationEffect(.degrees(tiltDegrees))
+                .offset(y: hopOffset)
+        }
+    }
+
+    @ViewBuilder
+    private func characterContent(time t: TimeInterval) -> some View {
+        let bodySize = character == .puffSpark ? size * 0.78 : size * 0.96
+        let bodyYOffset = character == .puffSpark ? size * 0.12 : 0
+
+        ZStack {
+            ZStack {
+                Image(character.imageAssetName)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: bodySize, height: bodySize)
+                    .hueRotation(character == .puffSpark ? .degrees(0) : colorTone.hueRotationAngle)
+                    .shadow(color: Color.black.opacity(0.16), radius: size * 0.08, x: 0, y: size * 0.04)
+
+                livingEyesOverlay(bodySize: bodySize, time: t)
+            }
+            .frame(width: bodySize, height: bodySize)
+            .offset(y: bodyYOffset)
+
+            // Independent living floating flame spark on top of Puff & Spark
+            if character == .puffSpark {
+                let sparkFloat = shouldAnimate ? sin(t * (isThinking ? 6.0 : 3.0)) * size * 0.032 : 0
+                let sparkScale = shouldAnimate ? (1.0 + sin(t * (isThinking ? 7.2 : 3.6)) * 0.08) : 1.0
+                let sparkColor = colorTone == .original ? Color(red: 1.0, green: 0.60, blue: 0.16) : colorTone.auraColor
+
+                ZStack {
+                    Circle()
+                        .fill(sparkColor.opacity(0.38))
+                        .frame(width: size * 0.28, height: size * 0.28)
+                        .blur(radius: size * 0.06)
+
+                    Image(systemName: "flame.fill")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: size * 0.22, height: size * 0.26)
+                        .foregroundStyle(
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 1.0, green: 0.92, blue: 0.56),
+                                    sparkColor,
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                }
+                .scaleEffect(sparkScale)
+                .offset(y: -size * 0.36 + sparkFloat)
+            }
+        }
+    }
+
+    private func livingEyesOverlay(bodySize: CGFloat, time t: TimeInterval) -> some View {
+        let layout = character.eyeLayout
+        let eyeW = layout.width * bodySize
+        let eyeH = layout.height * bodySize
+
+        // Gaze vector:
+        // - User typing: peeks down toward composer and gently tracks across as text grows
+        // - Thinking: glances upward and drifts left/right
+        // - Idle: subtle living micro-saccade drift
+        let gazeX: CGFloat
+        let gazeY: CGFloat
+        if isUserTyping {
+            gazeX = CGFloat((typingProgress - 0.5) * 0.042) * bodySize
+            gazeY = 0.032 * bodySize
+        } else if isThinking && shouldAnimate {
+            gazeX = CGFloat(sin(t * 1.9) * 0.026) * bodySize
+            gazeY = -0.026 * bodySize
+        } else if shouldAnimate {
+            gazeX = CGFloat(sin(t * 0.65) * 0.008) * bodySize
+            gazeY = CGFloat(cos(t * 0.52) * 0.005) * bodySize
+        } else {
+            gazeX = 0
+            gazeY = 0
+        }
+
+        let effectiveScaleY: CGFloat = isSquished
+            ? 0.22
+            : max(0.08, 1.0 - blinkAmount * 0.92)
+
+        return ZStack {
+            glossyEye(width: eyeW, height: eyeH, amberRim: layout.amberRim, scaleY: effectiveScaleY)
+                .position(
+                    x: layout.leftX * bodySize + gazeX,
+                    y: layout.leftY * bodySize + gazeY
+                )
+
+            glossyEye(width: eyeW, height: eyeH, amberRim: layout.amberRim, scaleY: effectiveScaleY)
+                .position(
+                    x: layout.rightX * bodySize + gazeX,
+                    y: layout.rightY * bodySize + gazeY
+                )
+        }
+        .animation(.spring(response: 0.28, dampingFraction: 0.82), value: isUserTyping)
+        .animation(.spring(response: 0.24, dampingFraction: 0.85), value: typingProgress)
+        .frame(width: bodySize, height: bodySize)
+    }
+
+    private func glossyEye(
+        width: CGFloat,
+        height: CGFloat,
+        amberRim: Bool,
+        scaleY: CGFloat
+    ) -> some View {
+        ZStack {
+            Capsule()
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            Color(red: 0.20, green: 0.18, blue: 0.17),
+                            Color(red: 0.05, green: 0.04, blue: 0.04),
+                            Color.black,
+                        ],
+                        center: UnitPoint(x: 0.35, y: 0.28),
+                        startRadius: 0,
+                        endRadius: max(width, height) * 0.72
+                    )
+                )
+                .overlay {
+                    if amberRim {
+                        Capsule()
+                            .strokeBorder(
+                                Color(red: 0.78, green: 0.40, blue: 0.12).opacity(0.88),
+                                lineWidth: max(1.0, width * 0.14)
+                            )
+                    }
+                }
+                .shadow(color: Color.black.opacity(0.28), radius: max(1, width * 0.12), x: 0, y: max(0.5, width * 0.08))
+
+            // Specular catchlight (fades out cleanly while blinking)
+            if scaleY > 0.35 {
+                Circle()
+                    .fill(Color.white.opacity(0.88))
+                    .frame(width: max(1.6, width * 0.30), height: max(1.6, width * 0.30))
+                    .offset(x: -width * 0.16, y: -height * 0.18)
+
+                Circle()
+                    .fill(Color.white.opacity(0.35))
+                    .frame(width: max(1.0, width * 0.15), height: max(1.0, width * 0.15))
+                    .offset(x: width * 0.16, y: height * 0.20)
+            }
+        }
+        .frame(width: width, height: height)
+        .scaleEffect(x: isSquished ? 1.15 : 1.0, y: scaleY)
+    }
+}
+
+/// 1:1 replica of Dot's companion customization modal featuring Ember's original living 3D plush characters.
+struct EmberCompanionSettingsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Bindable var store: EmberCompanionStore
+    let fallbackName: String
+
+    @State private var draftName: String
+    @State private var selectedColor: EmberCompanionColorTone
+    @State private var selectedCharacter: EmberCompanionCharacter
+    @State private var pokeCount = 0
+    @FocusState private var isNameFocused: Bool
+
+    init(store: EmberCompanionStore, fallbackName: String) {
+        self.store = store
+        self.fallbackName = fallbackName
+        _draftName = State(initialValue: store.customName)
+        _selectedColor = State(initialValue: store.colorTone)
+        _selectedCharacter = State(initialValue: store.character)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            topBar
+
+            ScrollView {
+                VStack(spacing: 28) {
+                    // Large live animated 3D preview (tap to squish!) + centered editable name
+                    VStack(spacing: 14) {
+                        Button {
+                            pokeCount += 1
+                        } label: {
+                            EmberCompanionAvatarView(
+                                character: selectedCharacter,
+                                colorTone: selectedColor,
+                                size: 172,
+                                isAnimated: true,
+                                isThinking: false,
+                                isUserTyping: isNameFocused,
+                                typingProgress: min(1.0, Double(draftName.count) / 14.0),
+                                pokeCount: pokeCount
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: pokeCount)
+                        .animation(.spring(response: 0.34, dampingFraction: 0.72), value: selectedCharacter)
+                        .animation(.spring(response: 0.34, dampingFraction: 0.78), value: selectedColor)
+                        .padding(.top, 4)
+
+                        TextField(
+                            "你的 \(fallbackName)",
+                            text: $draftName
+                        )
+                        .font(.system(size: 34, weight: .bold))
+                        .multilineTextAlignment(.center)
+                        .textFieldStyle(.plain)
+                        .submitLabel(.done)
+                        .focused($isNameFocused)
+                        .onSubmit {
+                            isNameFocused = false
+                        }
+                        .padding(.horizontal, 24)
+                        .accessibilityIdentifier("companion-name-field")
+                    }
+
+                    // 颜色 (Donut swatches)
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("颜色")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 20)
+
+                        HStack(spacing: 0) {
+                            ForEach(EmberCompanionColorTone.allCases) { tone in
+                                let isSelected = selectedColor == tone
+                                Button {
+                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+                                        selectedColor = tone
+                                        pokeCount += 1
+                                    }
+                                } label: {
+                                    ZStack {
+                                        Circle()
+                                            .strokeBorder(tone.ringColor, lineWidth: 16)
+                                            .frame(width: 56, height: 56)
+
+                                        if isSelected {
+                                            Circle()
+                                                .strokeBorder(Color.primary, lineWidth: 2.2)
+                                                .frame(width: 64, height: 64)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 66)
+                                    .contentShape(Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(Text(verbatim: tone.accessibilityName))
+                                .accessibilityIdentifier("companion-color-\(tone.rawValue)")
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                    }
+
+                    // 角色 (Ember 原创 3D 毛绒 & 玻璃伙伴)
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("角色")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 20)
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 12) {
+                                ForEach(EmberCompanionCharacter.roleCharacters) { character in
+                                    let isSelected = selectedCharacter == character
+                                    let previewTone = isSelected ? selectedColor : character.defaultPreviewTone
+                                    Button {
+                                        withAnimation(.spring(response: 0.30, dampingFraction: 0.76)) {
+                                            selectedCharacter = character
+                                            selectedColor = character.defaultPreviewTone
+                                            pokeCount += 1
+                                        }
+                                    } label: {
+                                        EmberCompanionAvatarView(
+                                            character: character,
+                                            colorTone: previewTone,
+                                            size: 52,
+                                            isAnimated: false
+                                        )
+                                        .frame(width: 68, height: 68)
+                                        .background(
+                                            EmberDesignTokens.surfaceSubtle.opacity(isSelected ? 0.55 : 0.35),
+                                            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                        )
+                                        .overlay {
+                                            if isSelected {
+                                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                                    .strokeBorder(Color.primary, lineWidth: 2)
+                                            }
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(Text(verbatim: character.accessibilityName))
+                                    .accessibilityIdentifier("companion-role-\(character.rawValue)")
+                                }
+                            }
+                            .padding(.horizontal, 20)
+                        }
+                    }
+                }
+                .padding(.bottom, 36)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .background(EmberDesignTokens.surfaceCanvas.ignoresSafeArea())
+        .accessibilityIdentifier("companion-settings-sheet")
+    }
+
+    private var topBar: some View {
+        HStack {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 44, height: 44)
+                    .emberDotGlassCircle(interactive: true)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Close"))
+            .accessibilityIdentifier("companion-settings-close")
+
+            Spacer()
+
+            Button {
+                store.save(
+                    name: draftName,
+                    colorTone: selectedColor,
+                    character: selectedCharacter
+                )
+                dismiss()
+            } label: {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(EmberDesignTokens.chatUserBubble, in: Circle())
+                    .shadow(color: EmberDesignTokens.chatUserBubble.opacity(0.28), radius: 8, x: 0, y: 3)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Save"))
+            .accessibilityIdentifier("companion-settings-save")
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 6)
+    }
+}

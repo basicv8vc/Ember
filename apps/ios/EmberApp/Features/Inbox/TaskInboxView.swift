@@ -78,6 +78,8 @@ private struct SessionTaskInboxContent: View {
     @State private var isShowingSchedulesSheet = false
     @State private var isShowingPythonComposer = false
     @State private var isShowingDeviceExecutorSheet = false
+    @State private var isCompanionSettingsPresented = false
+    @State private var companionStore = EmberCompanionStore.shared
 
     private var needsIntervention: [SessionTaskDTO] {
         store.tasks(in: .needsIntervention)
@@ -92,11 +94,12 @@ private struct SessionTaskInboxContent: View {
     }
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: EmberDesignTokens.standardSpacing) {
-                if store.isMockOnly {
-                    MockOnlyBanner()
-                }
+        ZStack(alignment: .top) {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: EmberDesignTokens.standardSpacing) {
+                    if store.isMockOnly {
+                        MockOnlyBanner()
+                    }
 
                 if store.isLoadingList && store.orderedTasks.isEmpty {
                     LoadingPlaceholder(title: "placeholder.loading")
@@ -207,85 +210,26 @@ private struct SessionTaskInboxContent: View {
                     }
                 }
             }
-            .padding(EmberDesignTokens.standardSpacing)
-            .frame(maxWidth: 760)
-            .frame(maxWidth: .infinity)
+                .padding(.horizontal, EmberDesignTokens.standardSpacing)
+                .padding(.top, 94)
+                .padding(.bottom, EmberDesignTokens.generousSpacing)
+                .frame(maxWidth: 760)
+                .frame(maxWidth: .infinity)
+            }
+            .refreshable {
+                await store.refreshAll()
+            }
+
+            tasksFloatingHeader
         }
-        .background(EmberDesignTokens.surfaceCanvas)
-        .navigationTitle(Text("tab.tasks", tableName: "Conversation"))
-        .navigationBarTitleDisplayMode(.large)
+        .background(EmberDesignTokens.surfaceCanvas.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
         .accessibilityIdentifier("tasks-inbox-screen")
-        .refreshable {
-            await store.refreshAll()
-        }
-        .toolbar {
-            if let scheduleStore, scheduleStore.hasRepository {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        isShowingSchedulesSheet = true
-                    } label: {
-                        Label {
-                            Text("schedules.nav_title", tableName: "Conversation")
-                        } icon: {
-                            Image(systemName: "calendar.badge.clock")
-                        }
-                    }
-                    .accessibilityIdentifier("tasks-open-schedules")
-                }
-            }
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if let deviceMonitor {
-                    Button {
-                        isShowingDeviceExecutorSheet = true
-                    } label: {
-                        Image(systemName: deviceMonitor.isRunning ? "iphone.radiowaves.left.and.right" : "iphone")
-                            .foregroundStyle(deviceMonitor.isRunning ? Color(uiColor: .systemGreen) : .primary)
-                            .accessibilityLabel(Text("device.executor.nav_title", tableName: "Conversation"))
-                    }
-                    .accessibilityIdentifier("tasks-open-device-executor")
-                }
-
-                if store.hasRepository && store.supportsPythonTaskSubmission && !store.listEndpointUnavailable {
-                    Button {
-                        isShowingPythonComposer = true
-                    } label: {
-                        Image(systemName: "plus")
-                            .accessibilityLabel(Text("tasks.python.nav_title", tableName: "Conversation"))
-                    }
-                    .accessibilityIdentifier("tasks-new-python-task")
-                }
-
-                Button {
-                    Task { await store.refreshAll() }
-                } label: {
-                    if store.isLoadingList {
-                        ProgressView()
-                    } else {
-                        Image(systemName: "arrow.clockwise")
-                            .accessibilityLabel(Text("tasks.action.refresh", tableName: "Conversation"))
-                    }
-                }
-                .disabled(store.isLoadingList)
-                .accessibilityIdentifier("tasks-refresh-button")
-
-                if let onOpenNavigationDirectory {
-                    Menu {
-                        Button(action: onOpenNavigationDirectory) {
-                            Label {
-                                Text(String(localized: "sidebar.open", table: "Conversation"))
-                            } icon: {
-                                Image(systemName: "sidebar.leading")
-                            }
-                        }
-                        .accessibilityIdentifier("tasks-open-sidebar")
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                            .foregroundStyle(.secondary)
-                            .accessibilityLabel(Text("conversation.header.menu.label", tableName: "Conversation"))
-                    }
-                    .accessibilityIdentifier("tasks-navigation-menu")
-                }
-            }
+        .fullScreenCover(isPresented: $isCompanionSettingsPresented) {
+            EmberCompanionSettingsSheet(
+                store: companionStore,
+                fallbackName: "Ember"
+            )
         }
         .sheet(isPresented: $isShowingSchedulesSheet) {
             if let scheduleStore {
@@ -317,32 +261,181 @@ private struct SessionTaskInboxContent: View {
         }
     }
 
+    private var tasksFloatingHeader: some View {
+        ZStack(alignment: .top) {
+            HStack(alignment: .top) {
+                if let onOpenChat {
+                    Button(action: onOpenChat) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 44, height: 44)
+                            .emberDotGlassCircle(interactive: true)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("tab.chat", tableName: "Conversation"))
+                    .accessibilityIdentifier("tasks-back-to-chat")
+                } else {
+                    Color.clear.frame(width: 44, height: 44)
+                }
+
+                Spacer()
+
+                Menu {
+                    if let scheduleStore, scheduleStore.hasRepository {
+                        Button {
+                            isShowingSchedulesSheet = true
+                        } label: {
+                            Label {
+                                Text("schedules.nav_title", tableName: "Conversation")
+                            } icon: {
+                                Image(systemName: "calendar.badge.clock")
+                            }
+                        }
+                        .accessibilityIdentifier("tasks-open-schedules")
+                    }
+
+                    if let deviceMonitor {
+                        Button {
+                            isShowingDeviceExecutorSheet = true
+                        } label: {
+                            Label {
+                                Text("device.executor.nav_title", tableName: "Conversation")
+                            } icon: {
+                                Image(systemName: deviceMonitor.isRunning ? "iphone.radiowaves.left.and.right" : "iphone")
+                            }
+                        }
+                        .accessibilityIdentifier("tasks-open-device-executor")
+                    }
+
+                    if store.hasRepository && store.supportsPythonTaskSubmission && !store.listEndpointUnavailable {
+                        Button {
+                            isShowingPythonComposer = true
+                        } label: {
+                            Label {
+                                Text("tasks.python.nav_title", tableName: "Conversation")
+                            } icon: {
+                                Image(systemName: "plus")
+                            }
+                        }
+                        .accessibilityIdentifier("tasks-new-python-task")
+                    }
+
+                    Divider()
+
+                    Button {
+                        Task { await store.refreshAll() }
+                    } label: {
+                        Label {
+                            Text("tasks.action.refresh", tableName: "Conversation")
+                        } icon: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                    }
+                    .disabled(store.isLoadingList)
+                    .accessibilityIdentifier("tasks-refresh-button")
+
+                    if let onOpenNavigationDirectory {
+                        Divider()
+
+                        Button(action: onOpenNavigationDirectory) {
+                            Label {
+                                Text(String(localized: "sidebar.open", table: "Conversation"))
+                            } icon: {
+                                Image(systemName: "sidebar.leading")
+                            }
+                        }
+                        .accessibilityIdentifier("tasks-open-sidebar")
+                    }
+                } label: {
+                    Group {
+                        if store.isLoadingList {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(.primary)
+                        }
+                    }
+                    .frame(width: 44, height: 44)
+                    .emberDotGlassCircle(interactive: true)
+                    .contentShape(Circle())
+                }
+                .accessibilityLabel(Text("conversation.header.menu.label", tableName: "Conversation"))
+                .accessibilityIdentifier("tasks-navigation-menu")
+            }
+            .padding(.top, 4)
+
+            // Centered floating mascot + nameplate matching Dot.
+            Button {
+                isCompanionSettingsPresented = true
+            } label: {
+                VStack(spacing: -8) {
+                    EmberCompanionAvatarView(
+                        character: companionStore.character,
+                        colorTone: companionStore.colorTone,
+                        size: 48
+                    )
+                    .zIndex(1)
+
+                    Text(companionStore.displayName(fallback: "Ember"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .emberDotGlassCapsule(interactive: true)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(Text("tab.tasks", tableName: "Conversation"))
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 4)
+        .frame(maxWidth: 760)
+        .frame(maxWidth: .infinity)
+        .background(alignment: .top) {
+            EmberDotTopProgressiveFade(height: 86)
+        }
+    }
+
     private func taskSection(
         title: String,
         tasks: [SessionTaskDTO],
         sectionIdentifier: String
     ) -> some View {
-        VStack(alignment: .leading, spacing: EmberDesignTokens.compactSpacing + 2) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(title)
-                    .font(.headline)
-                    .foregroundStyle(.primary)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
                 Spacer()
                 Text(tasks.count, format: .number)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.tertiary)
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 2)
+            .padding(.bottom, 4)
 
-            LazyVStack(alignment: .leading, spacing: EmberDesignTokens.compactSpacing + 2) {
-                ForEach(tasks) { task in
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(tasks.enumerated()), id: \.element.id) { index, task in
                     SessionTaskInboxRow(
                         task: task,
+                        resultSummary: store.resultsByTaskID[task.taskID]?.result?.summaryText,
                         hasResult: store.resultsByTaskID[task.taskID]?.resultState == .available
                             || task.resultState == .available,
                         isMockOnly: store.isMock(task, result: store.resultsByTaskID[task.taskID]),
                         onTap: { onOpenTask(task.taskID) }
                     )
+
+                    if index < tasks.count - 1 {
+                        Divider()
+                            .overlay(EmberDesignTokens.surfaceHairline)
+                            .padding(.vertical, 2)
+                    }
                 }
             }
         }
@@ -353,69 +446,92 @@ private struct SessionTaskInboxContent: View {
 
 private struct SessionTaskInboxRow: View {
     let task: SessionTaskDTO
+    let resultSummary: String?
     let hasResult: Bool
     let isMockOnly: Bool
     let onTap: () -> Void
 
+    private var glyph: (symbol: String, tint: Color) {
+        EmberDotTaskGlyphBadge.descriptor(for: task.displayTitle, status: task.status)
+    }
+
+    private var summaryLine: String {
+        if let resultSummary, !resultSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return resultSummary
+        }
+        if task.cancelRequested && !task.status.isTerminal {
+            return String(localized: "card.cancel_pending", table: "ConversationCards")
+        }
+        if let updatedAt = ConversationCardFormatting.date(from: task.updatedAt) {
+            let formatted = updatedAt.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+            return "\(task.kind.localizedDisplayTitle) · \(formatted)"
+        }
+        return task.kind.localizedDisplayTitle
+    }
+
     var body: some View {
         Button(action: onTap) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Text(task.kind.localizedDisplayTitle)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                            if isMockOnly {
-                                ConversationMockTag()
-                            }
-                        }
-
+            HStack(alignment: .center, spacing: 14) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
                         Text(task.displayTitle)
                             .font(.body.weight(.semibold))
                             .foregroundStyle(.primary)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                            .lineLimit(1)
 
-                    Spacer(minLength: 8)
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .padding(.top, 4)
-                        .accessibilityHidden(true)
-                }
+                        Circle()
+                            .fill(statusDotColor)
+                            .frame(width: 6, height: 6)
+                            .accessibilityHidden(true)
 
-                HStack(spacing: 8) {
-                    TaskStatusBadge(status: task.status)
-                    Spacer(minLength: 0)
-                    if hasResult {
-                        Label {
-                            Text("tasks.row.result_ready", tableName: "Conversation")
-                        } icon: {
-                            Image(systemName: "doc.text")
+                        if isMockOnly {
+                            ConversationMockTag()
                         }
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(Color(uiColor: .systemGreen))
-                    } else if task.cancelRequested && !task.status.isTerminal {
-                        Text("card.cancel_pending", tableName: "ConversationCards")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else if let updatedAt = ConversationCardFormatting.date(from: task.updatedAt) {
-                        Text(updatedAt, format: .dateTime.month(.abbreviated).day().hour().minute())
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                     }
+
+                    summaryText
+                        .font(.subheadline)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                EmberDotTaskGlyphBadge(symbolName: glyph.symbol, tint: glyph.tint, size: 46)
             }
-            .padding(EmberDesignTokens.standardSpacing)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .emberCardSurface(cornerRadius: EmberDesignTokens.cardCornerRadius)
-            .contentShape(RoundedRectangle(cornerRadius: EmberDesignTokens.cardCornerRadius, style: .continuous))
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("tasks-row-\(task.taskID.uuidString.lowercased())")
+    }
+
+    private var statusDotColor: Color {
+        switch task.status {
+        case .waitingApproval:
+            return EmberDesignTokens.dotNeedsAttentionAccent
+        case .queued, .running:
+            return EmberDesignTokens.chatUserBubble
+        case .completed:
+            return Color(uiColor: .systemGreen)
+        case .failed, .retryableFailed:
+            return Color(uiColor: .systemRed)
+        case .cancelled:
+            return Color.secondary.opacity(0.5)
+        }
+    }
+
+    @ViewBuilder
+    private var summaryText: some View {
+        if task.status == .waitingApproval {
+            Text("\(Text("Needs attention · ").foregroundStyle(EmberDesignTokens.dotNeedsAttentionAccent).fontWeight(.medium))\(Text(summaryLine).foregroundStyle(.secondary))")
+        } else if hasResult {
+            Text("\(Text(String(localized: "tasks.row.result_ready", table: "Conversation") + " · ").foregroundStyle(Color(uiColor: .systemGreen)).fontWeight(.medium))\(Text(summaryLine).foregroundStyle(.secondary))")
+        } else {
+            Text(summaryLine)
+                .foregroundStyle(.secondary)
+        }
     }
 }
 

@@ -2324,30 +2324,22 @@ struct LiveConversationHost: View {
                         presentation.setSidebarAnimating(isAnimating)
                     }
                 ) {
-                    TabView(selection: $model.selectedTab) {
+                    ZStack {
                         LiveChatTabView(model: model, presentation: presentation)
-                            .tabItem {
-                                Label(
-                                    String(localized: "tab.chat", table: "Conversation"),
-                                    systemImage: "bubble.left.and.bubble.right"
-                                )
-                            }
-                            .tag(LiveConversationHostModel.RootTab.chat)
+                            .opacity(model.selectedTab == .chat ? 1 : 0)
+                            .allowsHitTesting(model.selectedTab == .chat)
+                            .accessibilityHidden(model.selectedTab != .chat)
 
                         LiveTasksTabView(model: model, presentation: presentation)
-                            .tabItem {
-                                Label(
-                                    String(localized: "tab.tasks", table: "Conversation"),
-                                    systemImage: "checklist"
-                                )
-                            }
-                            .badge(model.taskStore.needsInterventionCount)
-                            .tag(LiveConversationHostModel.RootTab.tasks)
+                            .opacity(model.selectedTab == .tasks ? 1 : 0)
+                            .allowsHitTesting(model.selectedTab == .tasks)
+                            .accessibilityHidden(model.selectedTab != .tasks)
                     }
+                    .animation(.easeInOut(duration: 0.2), value: model.selectedTab)
                 }
             }
         }
-        .background(EmberDesignTokens.groupedBackground.ignoresSafeArea())
+        .background(EmberDesignTokens.surfaceCanvas.ignoresSafeArea())
         .sheet(isPresented: $bindablePresentation.isShowingMemorySheet) {
             PersonalMemorySheetView(store: model.memoryStore)
         }
@@ -2527,6 +2519,12 @@ private struct LiveChatTabView: View {
                         model.selectedTab = .tasks
                     }
                 },
+                onOpenSidebar: {
+                    Task { @MainActor in
+                        await Task.yield()
+                        presentation.isShowingSidebar = true
+                    }
+                },
                 onConsumeRejectedDraft: { model.consumePendingRejectedDraftRestoration(id: $0) },
                 onSend: { text in Task { await model.send(text) } },
                 onRetry: { Task { await model.retry() } },
@@ -2682,20 +2680,21 @@ private struct LiveChatTabView: View {
             }
         } label: {
             ZStack(alignment: .topTrailing) {
-                Image(systemName: "ellipsis.circle")
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 44, height: 44)
+                    .emberDotGlassCircle(interactive: true)
 
                 if model.scheduleStore.hasInFlightRun {
                     Circle()
-                        .fill(EmberDesignTokens.chatBrandInk)
-                        .frame(width: 7, height: 7)
-                        .offset(x: 2, y: -1)
+                        .fill(EmberDesignTokens.chatUserBubble)
+                        .frame(width: 8, height: 8)
+                        .offset(x: -3, y: 3)
                         .accessibilityHidden(true)
                 }
             }
-            .frame(minWidth: EmberDesignTokens.minTapTarget, minHeight: EmberDesignTokens.minTapTarget)
-            .contentShape(Rectangle())
+            .contentShape(Circle())
         }
         .accessibilityLabel(Text("conversation.header.menu.label", tableName: "Conversation"))
         .accessibilityValue(
@@ -2928,6 +2927,7 @@ struct LiveChatDraftHost<HeaderMenu: View, TopNotices: View>: View {
     let isMockMode: Bool
     let workSummary: ConversationWorkSummary?
     let onOpenTasks: (() -> Void)?
+    let onOpenSidebar: (() -> Void)?
     let onConsumeRejectedDraft: (UUID) -> Void
     let onSend: (String) -> Void
     let onRetry: () -> Void
@@ -2950,6 +2950,7 @@ struct LiveChatDraftHost<HeaderMenu: View, TopNotices: View>: View {
         isMockMode: Bool,
         workSummary: ConversationWorkSummary? = nil,
         onOpenTasks: (() -> Void)? = nil,
+        onOpenSidebar: (() -> Void)? = nil,
         onConsumeRejectedDraft: @escaping (UUID) -> Void,
         onSend: @escaping (String) -> Void,
         onRetry: @escaping () -> Void,
@@ -2969,6 +2970,7 @@ struct LiveChatDraftHost<HeaderMenu: View, TopNotices: View>: View {
         self.isMockMode = isMockMode
         self.workSummary = workSummary
         self.onOpenTasks = onOpenTasks
+        self.onOpenSidebar = onOpenSidebar
         self.onConsumeRejectedDraft = onConsumeRejectedDraft
         self.onSend = onSend
         self.onRetry = onRetry
@@ -3017,6 +3019,7 @@ struct LiveChatDraftHost<HeaderMenu: View, TopNotices: View>: View {
             onRefresh: onRefresh,
             workSummary: workSummary,
             onOpenTasks: onOpenTasks,
+            onOpenSidebar: onOpenSidebar,
             headerMenu: { headerMenu },
             topNotices: { topNotices }
         )

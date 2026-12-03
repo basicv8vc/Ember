@@ -1,5 +1,77 @@
+import CoreMotion
 import Observation
+import os
 import SwiftUI
+
+/// Lightweight shared CoreMotion tracker driving subtle 3D parallax head tilt on physical iPhones.
+final class EmberGyroHeadTracker: @unchecked Sendable {
+    static let shared = EmberGyroHeadTracker()
+
+    private let motionManager = CMMotionManager()
+    private let lock = OSAllocatedUnfairLock(initialState: (yaw: Double(0), pitch: Double(0)))
+    @MainActor private var refCount = 0
+    @MainActor private var baselinePitch: Double?
+    @MainActor private var baselineRoll: Double?
+
+    nonisolated func currentAttitude() -> (yaw: Double, pitch: Double) {
+        lock.withLock { $0 }
+    }
+
+    @MainActor
+    func retain() {
+        refCount += 1
+        guard refCount == 1 else { return }
+        startIfAvailable()
+    }
+
+    @MainActor
+    func release() {
+        refCount = max(0, refCount - 1)
+        if refCount == 0 {
+            stop()
+        }
+    }
+
+    @MainActor
+    private func startIfAvailable() {
+        guard motionManager.isDeviceMotionAvailable, !motionManager.isDeviceMotionActive else { return }
+        baselinePitch = nil
+        baselineRoll = nil
+        motionManager.deviceMotionUpdateInterval = 1.0 / 30.0
+        motionManager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
+            guard let self, let attitude = motion?.attitude else { return }
+            MainActor.assumeIsolated {
+                if self.baselinePitch == nil {
+                    self.baselinePitch = attitude.pitch
+                    self.baselineRoll = attitude.roll
+                }
+                let deltaPitch = attitude.pitch - (self.baselinePitch ?? attitude.pitch)
+                let deltaRoll = attitude.roll - (self.baselineRoll ?? attitude.roll)
+
+                let targetYaw = max(-1.0, min(1.0, deltaRoll * 1.4))
+                let targetPitch = max(-1.0, min(1.0, -deltaPitch * 1.2))
+                let alpha = 0.14
+                self.lock.withLock { state in
+                    state.yaw += (targetYaw - state.yaw) * alpha
+                    state.pitch += (targetPitch - state.pitch) * alpha
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func stop() {
+        if motionManager.isDeviceMotionActive {
+            motionManager.stopDeviceMotionUpdates()
+        }
+        baselinePitch = nil
+        baselineRoll = nil
+        lock.withLock { state in
+            state.yaw = 0
+            state.pitch = 0
+        }
+    }
+}
 
 enum EmberCompanionColorTone: String, CaseIterable, Identifiable, Sendable {
     case original
@@ -210,11 +282,14 @@ struct EmberCompanionAvatarView: View {
     var isThinking: Bool = false
     var isUserTyping: Bool = false
     var typingProgress: Double = 0
+    var interactiveRubbing: Bool = false
     var pokeCount: Int = 0
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isSquished = false
     @State private var blinkAmount: CGFloat = 0
+    @State private var rubOffset: CGSize = .zero
+    @State private var isRubbing = false
 
     private var shouldAnimate: Bool {
         isAnimated && !reduceMotion
@@ -232,6 +307,38 @@ struct EmberCompanionAvatarView: View {
             }
         }
         .frame(width: size, height: size)
+        .contentShape(Circle())
+        .gesture(
+            interactiveRubbing
+                ? DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        let maxTravel = size * 0.24
+                        let dx = max(-maxTravel, min(maxTravel, value.translation.width * 0.42))
+                        let dy = max(-maxTravel, min(maxTravel, value.translation.height * 0.42))
+                        withAnimation(.interactiveSpring(response: 0.18, dampingFraction: 0.72)) {
+                            isRubbing = true
+                            rubOffset = CGSize(width: dx, height: dy)
+                        }
+                    }
+                    .onEnded { _ in
+                        withAnimation(.spring(response: 0.42, dampingFraction: 0.46)) {
+                            isRubbing = false
+                            rubOffset = .zero
+                        }
+                    }
+                : nil
+        )
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.55), trigger: isRubbing)
+        .onAppear {
+            if shouldAnimate {
+                EmberGyroHeadTracker.shared.retain()
+            }
+        }
+        .onDisappear {
+            if shouldAnimate {
+                EmberGyroHeadTracker.shared.release()
+            }
+        }
         .task(id: shouldAnimate) {
             guard shouldAnimate else {
                 blinkAmount = 0
@@ -286,13 +393,24 @@ struct EmberCompanionAvatarView: View {
             ? (isThinking ? -abs(sin(t * 4.4)) * size * 0.085 : sin(t * 2.1 - 0.6) * size * 0.028)
             : 0
 
-        let squishX: CGFloat = isSquished ? 1.14 : (1.0 + CGFloat(breathWave) * (isThinking ? 0.042 : 0.022))
-        let squishY: CGFloat = isSquished ? 0.86 : (1.0 - CGFloat(breathWave) * (isThinking ? 0.042 : 0.022))
+        let gyro = shouldAnimate ? EmberGyroHeadTracker.shared.currentAttitude() : (yaw: 0.0, pitch: 0.0)
+        let normRubX = size > 0 ? Double(rubOffset.width / (size * 0.24)) : 0
+        let normRubY = size > 0 ? Double(rubOffset.height / (size * 0.24)) : 0
+        let rubMag = min(1.0, hypot(normRubX, normRubY))
+
+        let squishX: CGFloat = isSquished
+            ? 1.14
+            : (1.0 + CGFloat(breathWave) * (isThinking ? 0.042 : 0.022) + CGFloat(abs(normRubX) * 0.14 - normRubY * 0.08))
+        let squishY: CGFloat = isSquished
+            ? 0.86
+            : (1.0 - CGFloat(breathWave) * (isThinking ? 0.042 : 0.022) + CGFloat(normRubY * 0.10 - abs(normRubX) * 0.08))
         let typingTilt: Double = isUserTyping ? (typingProgress - 0.5) * 4.0 : 0
-        let tiltDegrees: Double = swayWave * (isThinking ? 5.2 : 2.2) + typingTilt
+        let tiltDegrees: Double = swayWave * (isThinking ? 5.2 : 2.2) + typingTilt + normRubX * 10.0
+        let yawDegrees: Double = gyro.yaw * 14.0 + normRubX * 16.0
+        let pitchDegrees: Double = gyro.pitch * 11.0 - normRubY * 14.0
         let auraOpacity: Double = isThinking
             ? (0.28 + 0.16 * (breathWave * 0.5 + 0.5))
-            : (colorTone == .original ? 0.0 : 0.14)
+            : (colorTone == .original ? (rubMag * 0.12) : (0.14 + rubMag * 0.12))
 
         return ZStack {
             if auraOpacity > 0.01 {
@@ -302,15 +420,22 @@ struct EmberCompanionAvatarView: View {
                     .blur(radius: size * 0.18)
             }
 
-            characterContent(time: t)
+            characterContent(time: t, gyro: gyro, normRubX: normRubX, normRubY: normRubY)
                 .scaleEffect(x: squishX, y: squishY, anchor: .bottom)
                 .rotationEffect(.degrees(tiltDegrees))
-                .offset(y: hopOffset)
+                .rotation3DEffect(.degrees(yawDegrees), axis: (x: 0, y: 1, z: 0), perspective: 0.45)
+                .rotation3DEffect(.degrees(pitchDegrees), axis: (x: 1, y: 0, z: 0), perspective: 0.45)
+                .offset(x: rubOffset.width * 0.35, y: hopOffset + rubOffset.height * 0.35)
         }
     }
 
     @ViewBuilder
-    private func characterContent(time t: TimeInterval) -> some View {
+    private func characterContent(
+        time t: TimeInterval,
+        gyro: (yaw: Double, pitch: Double),
+        normRubX: Double,
+        normRubY: Double
+    ) -> some View {
         let bodySize = character == .puffSpark ? size * 0.78 : size * 0.96
         let bodyYOffset = character == .puffSpark ? size * 0.12 : 0
 
@@ -323,7 +448,7 @@ struct EmberCompanionAvatarView: View {
                     .hueRotation(character == .puffSpark ? .degrees(0) : colorTone.hueRotationAngle)
                     .shadow(color: Color.black.opacity(0.16), radius: size * 0.08, x: 0, y: size * 0.04)
 
-                livingEyesOverlay(bodySize: bodySize, time: t)
+                livingEyesOverlay(bodySize: bodySize, time: t, gyro: gyro, normRubX: normRubX, normRubY: normRubY)
             }
             .frame(width: bodySize, height: bodySize)
             .offset(y: bodyYOffset)
@@ -361,10 +486,20 @@ struct EmberCompanionAvatarView: View {
         }
     }
 
-    private func livingEyesOverlay(bodySize: CGFloat, time t: TimeInterval) -> some View {
+    private func livingEyesOverlay(
+        bodySize: CGFloat,
+        time t: TimeInterval,
+        gyro: (yaw: Double, pitch: Double),
+        normRubX: Double,
+        normRubY: Double
+    ) -> some View {
         let layout = character.eyeLayout
         let eyeW = layout.width * bodySize
         let eyeH = layout.height * bodySize
+
+        // Parallax depth shift from gyroscope + finger rubbing (makes 3D plush feel truly dimensional!)
+        let parallaxX = CGFloat(gyro.yaw * 0.022 + normRubX * 0.036) * bodySize
+        let parallaxY = CGFloat(-gyro.pitch * 0.018 + normRubY * 0.030) * bodySize
 
         // Gaze vector:
         // - User typing: peeks down toward composer and gently tracks across as text grows
@@ -373,20 +508,20 @@ struct EmberCompanionAvatarView: View {
         let gazeX: CGFloat
         let gazeY: CGFloat
         if isUserTyping {
-            gazeX = CGFloat((typingProgress - 0.5) * 0.042) * bodySize
-            gazeY = 0.032 * bodySize
+            gazeX = CGFloat((typingProgress - 0.5) * 0.042) * bodySize + parallaxX
+            gazeY = 0.032 * bodySize + parallaxY
         } else if isThinking && shouldAnimate {
-            gazeX = CGFloat(sin(t * 1.9) * 0.026) * bodySize
-            gazeY = -0.026 * bodySize
+            gazeX = CGFloat(sin(t * 1.9) * 0.026) * bodySize + parallaxX
+            gazeY = -0.026 * bodySize + parallaxY
         } else if shouldAnimate {
-            gazeX = CGFloat(sin(t * 0.65) * 0.008) * bodySize
-            gazeY = CGFloat(cos(t * 0.52) * 0.005) * bodySize
+            gazeX = CGFloat(sin(t * 0.65) * 0.008) * bodySize + parallaxX
+            gazeY = CGFloat(cos(t * 0.52) * 0.005) * bodySize + parallaxY
         } else {
             gazeX = 0
             gazeY = 0
         }
 
-        let effectiveScaleY: CGFloat = isSquished
+        let effectiveScaleY: CGFloat = (isSquished || isRubbing)
             ? 0.22
             : max(0.08, 1.0 - blinkAmount * 0.92)
 
@@ -483,24 +618,19 @@ struct EmberCompanionSettingsSheet: View {
 
             ScrollView {
                 VStack(spacing: 28) {
-                    // Large live animated 3D preview (tap to squish!) + centered editable name
-                    VStack(spacing: 14) {
-                        Button {
-                            pokeCount += 1
-                        } label: {
-                            EmberCompanionAvatarView(
-                                character: selectedCharacter,
-                                colorTone: selectedColor,
-                                size: 172,
-                                isAnimated: true,
-                                isThinking: false,
-                                isUserTyping: isNameFocused,
-                                typingProgress: min(1.0, Double(draftName.count) / 14.0),
-                                pokeCount: pokeCount
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: pokeCount)
+                    // Large live animated 3D preview (drag to rub / tap to squish!) + centered editable name
+                    VStack(spacing: 12) {
+                        EmberCompanionAvatarView(
+                            character: selectedCharacter,
+                            colorTone: selectedColor,
+                            size: 176,
+                            isAnimated: true,
+                            isThinking: false,
+                            isUserTyping: isNameFocused,
+                            typingProgress: min(1.0, Double(draftName.count) / 14.0),
+                            interactiveRubbing: true,
+                            pokeCount: pokeCount
+                        )
                         .animation(.spring(response: 0.34, dampingFraction: 0.72), value: selectedCharacter)
                         .animation(.spring(response: 0.34, dampingFraction: 0.78), value: selectedColor)
                         .padding(.top, 4)
@@ -519,6 +649,10 @@ struct EmberCompanionSettingsSheet: View {
                         }
                         .padding(.horizontal, 24)
                         .accessibilityIdentifier("companion-name-field")
+
+                        Text("可直接搓揉 · 倾斜手机转头")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
                     }
 
                     // 颜色 (Donut swatches)

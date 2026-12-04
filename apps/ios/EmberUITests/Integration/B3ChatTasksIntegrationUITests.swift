@@ -187,11 +187,11 @@ final class B3ChatTasksIntegrationUITests: XCTestCase {
         XCTAssertTrue(app.otherElements["conversation-home"].waitForExistence(timeout: 12))
         XCTAssertTrue(app.descendants(matching: .any)["mock-only-banner"].waitForExistence(timeout: 5))
 
-        let menuButton = app.buttons["live-conversation-menu"]
-        XCTAssertTrue(menuButton.waitForExistence(timeout: 10))
-        menuButton.tap()
+        let sidebarButton = app.buttons["conversation-open-sidebar"]
+        XCTAssertTrue(sidebarButton.waitForExistence(timeout: 10))
+        sidebarButton.tap()
 
-        let openMemoryButton = app.buttons["live-conversation-open-memory"]
+        let openMemoryButton = app.buttons["ember-sidebar-memory"]
         XCTAssertTrue(openMemoryButton.waitForExistence(timeout: 10))
         openMemoryButton.tap()
 
@@ -381,14 +381,16 @@ final class B3ChatTasksIntegrationUITests: XCTestCase {
         XCTAssertTrue(mockPill.waitForExistence(timeout: 5))
         XCTAssertTrue(mockPill.isHittable)
 
-        let menuButton = app.buttons["live-conversation-menu"]
-        XCTAssertTrue(menuButton.waitForExistence(timeout: 5))
-        XCTAssertTrue(menuButton.isHittable)
-        XCTAssertGreaterThanOrEqual(menuButton.frame.width, 44)
-        XCTAssertGreaterThanOrEqual(menuButton.frame.height, 44)
-        menuButton.tap()
+        XCTAssertFalse(app.buttons["live-conversation-menu"].exists)
 
-        let schedulesButton = app.buttons["live-conversation-open-schedules"]
+        let sidebarButton = app.buttons["conversation-open-sidebar"]
+        XCTAssertTrue(sidebarButton.waitForExistence(timeout: 5))
+        XCTAssertTrue(sidebarButton.isHittable)
+        XCTAssertGreaterThanOrEqual(sidebarButton.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(sidebarButton.frame.height, 44)
+        sidebarButton.tap()
+
+        let schedulesButton = app.buttons["ember-sidebar-schedules"]
         XCTAssertTrue(schedulesButton.waitForExistence(timeout: 5))
         schedulesButton.tap()
 

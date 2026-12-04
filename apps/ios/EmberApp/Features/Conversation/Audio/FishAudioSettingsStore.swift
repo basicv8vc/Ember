@@ -12,9 +12,9 @@ enum EmberVoiceAutoReadMode: String, CaseIterable, Identifiable, Sendable {
     var title: String {
         switch self {
         case .voiceInputOnly:
-            return "仅语音输入后"
+            return "语音对话"
         case .always:
-            return "总是朗读"
+            return "总是"
         case .off:
             return "关闭"
         }

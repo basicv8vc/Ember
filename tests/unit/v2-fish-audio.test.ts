@@ -52,7 +52,7 @@ function createTestApp(gateway: V2AudioGateway | null, authenticated = true) {
 
 describe('FishAudioClient', () => {
   it('calls Fish Audio /v1/asr with Authorization, model header, and multipart audio field', async () => {
-    const fetchMock = vi.fn<AudioFetchLike>(async (url, init) => {
+    const fetchMock = vi.fn<AudioFetchLike>((url, init) => {
       expect(url).toBe('https://api.fish.audio/v1/asr');
       expect(init?.method).toBe('POST');
       const headers = new Headers(init?.headers);
@@ -65,12 +65,11 @@ describe('FishAudioClient', () => {
       expect((audioEntry as File).name).toBe('voice.m4a');
       expect(form.get('language')).toBe('zh');
 
-      return new Response(
-        JSON.stringify({ text: '你好 Ember', language: 'zh', duration: 2.4 }),
-        {
+      return Promise.resolve(
+        new Response(JSON.stringify({ text: '你好 Ember', language: 'zh', duration: 2.4 }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
-        },
+        }),
       );
     });
 
@@ -98,23 +97,26 @@ describe('FishAudioClient', () => {
 
   it('calls Fish Audio /v1/tts with Authorization, model header, and JSON body', async () => {
     const expectedBytes = new Uint8Array([0x49, 0x44, 0x33, 0x03, 0x00]);
-    const fetchMock = vi.fn<AudioFetchLike>(async (url, init) => {
+    const fetchMock = vi.fn<AudioFetchLike>((url, init) => {
       expect(url).toBe('https://api.fish.audio/v1/tts');
       expect(init?.method).toBe('POST');
       const headers = new Headers(init?.headers);
       expect(headers.get('authorization')).toBe('Bearer test-fish-key');
       expect(headers.get('content-type')).toBe('application/json');
       expect(headers.get('model')).toBe(FISH_AUDIO_DEFAULT_TTS_MODEL);
-      expect(JSON.parse(String(init?.body))).toEqual({
+      expect(typeof init?.body).toBe('string');
+      expect(JSON.parse(init?.body as string)).toEqual({
         text: 'Hello from Ember',
         format: 'mp3',
         reference_id: 'voice-ref-123',
       });
 
-      return new Response(expectedBytes, {
-        status: 200,
-        headers: { 'Content-Type': 'audio/mpeg' },
-      });
+      return Promise.resolve(
+        new Response(expectedBytes, {
+          status: 200,
+          headers: { 'Content-Type': 'audio/mpeg' },
+        }),
+      );
     });
 
     const client = new FishAudioClient({
@@ -137,22 +139,22 @@ describe('FishAudioClient', () => {
   it('maps Fish Audio HTTP 429 and 500 to typed FishAudioError without leaking secrets', async () => {
     const rateLimitedClient = new FishAudioClient({
       apiKey: 'secret-key-should-not-leak',
-      fetchImpl: async () => new Response('too many requests', { status: 429 }),
+      fetchImpl: () => Promise.resolve(new Response('too many requests', { status: 429 })),
     });
 
-    await expect(
-      rateLimitedClient.synthesize({ text: 'hello', format: 'mp3' }),
-    ).rejects.toSatisfy((error: unknown) => {
-      return (
-        error instanceof FishAudioError &&
-        error.kind === 'rate_limited' &&
-        !error.message.includes('secret-key-should-not-leak')
-      );
-    });
+    await expect(rateLimitedClient.synthesize({ text: 'hello', format: 'mp3' })).rejects.toSatisfy(
+      (error: unknown) => {
+        return (
+          error instanceof FishAudioError &&
+          error.kind === 'rate_limited' &&
+          !error.message.includes('secret-key-should-not-leak')
+        );
+      },
+    );
 
     const failingClient = new FishAudioClient({
       apiKey: 'secret-key-should-not-leak',
-      fetchImpl: async () => new Response('upstream boom', { status: 500 }),
+      fetchImpl: () => Promise.resolve(new Response('upstream boom', { status: 500 })),
     });
 
     await expect(
@@ -213,7 +215,10 @@ describe('V2 audio routes', () => {
     const app = createTestApp(new FakeAudioGateway());
 
     const form = new FormData();
-    form.append('audio', new File([new Uint8Array([10, 20, 30])], 'clip.m4a', { type: 'audio/mp4' }));
+    form.append(
+      'audio',
+      new File([new Uint8Array([10, 20, 30])], 'clip.m4a', { type: 'audio/mp4' }),
+    );
     form.append('language', 'zh');
 
     const multipartRes = await app.request(`${V2_AUDIO_MOUNT_PATH}${AUDIO_TRANSCRIBE_PATH}`, {
@@ -232,17 +237,14 @@ describe('V2 audio routes', () => {
     expect(multipartJson.provider).toBe('fish_audio');
     expect(multipartJson.simulated).toBe(true);
 
-    const rawRes = await app.request(
-      `${V2_AUDIO_MOUNT_PATH}${AUDIO_TRANSCRIBE_PATH}?language=en`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'audio/wav',
-          'X-Audio-Filename': 'sample.wav',
-        },
-        body: buildSilentWavBytes(20),
+    const rawRes = await app.request(`${V2_AUDIO_MOUNT_PATH}${AUDIO_TRANSCRIBE_PATH}?language=en`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'audio/wav',
+        'X-Audio-Filename': 'sample.wav',
       },
-    );
+      body: buildSilentWavBytes(20),
+    });
     expect(rawRes.status).toBe(200);
     const rawJson = (await rawRes.json()) as { text: string; language: string };
     expect(rawJson.language).toBe('en');

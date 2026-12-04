@@ -57,9 +57,7 @@ function mapFishAudioError(c: AppContext, error: FishAudioError): Response {
   }
 }
 
-async function parseMultipartAudio(
-  request: Request,
-): Promise<
+async function parseMultipartAudio(request: Request): Promise<
   | {
       readonly ok: true;
       readonly audio: Uint8Array;

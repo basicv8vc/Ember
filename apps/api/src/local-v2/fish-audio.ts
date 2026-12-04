@@ -1,9 +1,5 @@
 export type FishAudioErrorKind =
-  | 'invalid_argument'
-  | 'unavailable'
-  | 'rate_limited'
-  | 'timeout'
-  | 'upstream_error';
+  'invalid_argument' | 'unavailable' | 'rate_limited' | 'timeout' | 'upstream_error';
 
 export class FishAudioError extends Error {
   readonly kind: FishAudioErrorKind;
@@ -240,31 +236,33 @@ export class FakeAudioGateway implements V2AudioGateway {
   readonly simulated = true;
   readonly provider = 'fish_audio' as const;
 
-  async transcribe(input: AudioTranscribeInput): Promise<AudioTranscribeResult> {
+  transcribe(input: AudioTranscribeInput): Promise<AudioTranscribeResult> {
     if (input.audio.byteLength === 0) {
-      throw new FishAudioError('invalid_argument', 'audio payload must not be empty');
+      return Promise.reject(
+        new FishAudioError('invalid_argument', 'audio payload must not be empty'),
+      );
     }
-    return {
+    return Promise.resolve({
       text: `Simulated voice transcript (${String(input.audio.byteLength)} bytes)`,
       ...(input.language ? { language: input.language } : {}),
       durationSeconds: 1.0,
       provider: 'fish_audio',
       simulated: true,
-    };
+    });
   }
 
-  async synthesize(input: AudioSynthesizeInput): Promise<AudioSynthesizeResult> {
+  synthesize(input: AudioSynthesizeInput): Promise<AudioSynthesizeResult> {
     const trimmed = input.text.trim();
     if (trimmed.length === 0) {
-      throw new FishAudioError('invalid_argument', 'text must not be empty');
+      return Promise.reject(new FishAudioError('invalid_argument', 'text must not be empty'));
     }
-    return {
+    return Promise.resolve({
       audio: buildSilentWavBytes(),
       contentType: 'audio/wav',
       format: 'wav',
       provider: 'fish_audio',
       simulated: true,
-    };
+    });
   }
 }
 

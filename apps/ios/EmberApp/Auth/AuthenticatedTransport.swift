@@ -28,6 +28,10 @@ public struct EmberAuthenticatedRequest: Equatable, Sendable {
     public let idempotency: EmberRequestIdempotency
     /// Optional bounded query for B1 ascending history pages (after, limit).
     public let queryItems: [URLQueryItem]
+    /// Optional non-auth request headers (e.g. BYOK provider key forwarded to backend proxy).
+    public let additionalHeaders: [String: String]
+    /// Optional per-request timeout override (e.g. long-running TTS synthesis).
+    public let timeoutOverride: TimeInterval?
 
     public init(
         method: String,
@@ -36,7 +40,9 @@ public struct EmberAuthenticatedRequest: Equatable, Sendable {
         contentType: String? = nil,
         accept: String? = nil,
         idempotency: EmberRequestIdempotency,
-        queryItems: [URLQueryItem] = []
+        queryItems: [URLQueryItem] = [],
+        additionalHeaders: [String: String] = [:],
+        timeoutOverride: TimeInterval? = nil
     ) {
         self.method = method
         self.pathComponents = pathComponents
@@ -45,6 +51,8 @@ public struct EmberAuthenticatedRequest: Equatable, Sendable {
         self.accept = accept
         self.idempotency = idempotency
         self.queryItems = queryItems
+        self.additionalHeaders = additionalHeaders
+        self.timeoutOverride = timeoutOverride
     }
 
     /// Convenience for the common authenticated read.
@@ -98,7 +106,7 @@ public struct EmberAuthenticatedTransport: Sendable {
 
         var urlRequest = URLRequest(url: url)
         urlRequest.httpMethod = request.method
-        urlRequest.timeoutInterval = timeout
+        urlRequest.timeoutInterval = request.timeoutOverride ?? timeout
         urlRequest.cachePolicy = .reloadIgnoringLocalCacheData
         // The only place a bearer token enters a URLRequest. It is never placed in a URL, a query
         // item or a log message.
@@ -107,6 +115,13 @@ public struct EmberAuthenticatedTransport: Sendable {
 
         if let contentType = request.contentType {
             urlRequest.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        }
+        for (name, value) in request.additionalHeaders {
+            let lower = name.lowercased()
+            if lower == "authorization" || lower == "content-type" || lower == "accept" {
+                continue
+            }
+            urlRequest.setValue(value, forHTTPHeaderField: name)
         }
         if let body = request.body {
             urlRequest.httpBody = body

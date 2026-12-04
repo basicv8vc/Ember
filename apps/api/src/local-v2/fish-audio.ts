@@ -16,7 +16,11 @@ export const FISH_AUDIO_DEFAULT_TTS_MODEL = 's3-pro-free';
 export const FISH_AUDIO_DEFAULT_ASR_MODEL = 'transcribe-1-pro';
 export const MAX_AUDIO_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MiB
 export const MAX_AUDIO_SYNTHESIZE_TEXT_CHARS = 4096;
-export const DEFAULT_AUDIO_TIMEOUT_MS = 30_000;
+export const DEFAULT_AUDIO_TIMEOUT_MS = 60_000;
+
+export function sanitizeAsrTranscript(raw: string): string {
+  return raw.replace(/<\|[^|<>]+\|>/g, '').trim();
+}
 
 export type AudioOutputFormat = 'mp3' | 'wav' | 'opus';
 
@@ -333,7 +337,7 @@ export class FishAudioClient implements V2AudioGateway {
         readonly duration?: unknown;
       };
 
-      const text = typeof json.text === 'string' ? json.text.trim() : '';
+      const text = typeof json.text === 'string' ? sanitizeAsrTranscript(json.text) : '';
       const durationSeconds =
         typeof json.duration === 'number' && Number.isFinite(json.duration) && json.duration >= 0
           ? json.duration

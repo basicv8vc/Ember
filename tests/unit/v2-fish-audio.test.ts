@@ -4,6 +4,7 @@ import { requestIdMiddleware, type AppBindings } from '../../apps/api/src/http/a
 import {
   AUDIO_SYNTHESIZE_PATH,
   AUDIO_TRANSCRIBE_PATH,
+  FISH_AUDIO_BYOK_HEADER,
   V2_AUDIO_MOUNT_PATH,
   createAudioRoutes,
 } from '../../apps/api/src/local-v2/audio-routes.js';
@@ -16,6 +17,7 @@ import {
   MAX_AUDIO_SYNTHESIZE_TEXT_CHARS,
   buildSilentWavBytes,
   resolveV2AudioGateway,
+  sanitizeAsrTranscript,
   type AudioFetchLike,
   type V2AudioGateway,
 } from '../../apps/api/src/local-v2/fish-audio.js';
@@ -287,5 +289,39 @@ describe('V2 audio routes', () => {
       body: JSON.stringify({ text: 'hi', format: 'flac' }),
     });
     expect(badFormatRes.status).toBe(400);
+  });
+
+  it('strips Fish Audio speaker tags from ASR transcripts', () => {
+    expect(sanitizeAsrTranscript('<|speaker:0|>你好，我是 Ember。')).toBe('你好，我是 Ember。');
+    expect(sanitizeAsrTranscript('  <|speaker:1|>Hello <|pause|> world  ')).toBe('Hello  world');
+  });
+
+  it('forwards authenticated requests using per-request X-Fish-Audio-Key when server gateway is unset', async () => {
+    const seenKeys: string[] = [];
+    const app = new Hono<AppBindings>();
+    app.route(
+      V2_AUDIO_MOUNT_PATH,
+      createAudioRoutes({
+        authMiddleware: async (_c, next) => {
+          await next();
+        },
+        gateway: null,
+        byokGatewayFactory: (apiKey) => {
+          seenKeys.push(apiKey);
+          return new FakeAudioGateway();
+        },
+      }),
+    );
+
+    const res = await app.request(`${V2_AUDIO_MOUNT_PATH}${AUDIO_SYNTHESIZE_PATH}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        [FISH_AUDIO_BYOK_HEADER]: 'user-byok-key-123',
+      },
+      body: JSON.stringify({ text: 'Hello via worker proxy', format: 'mp3' }),
+    });
+    expect(res.status).toBe(200);
+    expect(seenKeys).toEqual(['user-byok-key-123']);
   });
 });

@@ -90,16 +90,13 @@ private struct AudioSynthesizeRequestDTO: Encodable {
 }
 
 struct LiveAudioClient: LiveAudioServiceProtocol {
-    private static let directBaseURL = URL(string: "https://api.fish.audio")!
-    private static let defaultTTSModel = "s3-pro-free"
-    private static let defaultASRModel = "transcribe-1-pro"
+    static let byokAPIKeyHeader = "X-Fish-Audio-Key"
+    private static let audioRequestTimeout: TimeInterval = 60
 
     private let auth: LiveAuthSessionCoordinator
-    private let session: URLSession
 
-    init(auth: LiveAuthSessionCoordinator, session: URLSession = .shared) {
+    init(auth: LiveAuthSessionCoordinator) {
         self.auth = auth
-        self.session = session
     }
 
     func transcribe(
@@ -121,13 +118,9 @@ struct LiveAudioClient: LiveAudioServiceProtocol {
             language: language
         )
 
+        var additionalHeaders: [String: String] = [:]
         if let userAPIKey = FishAudioSettingsStore.currentAPIKeySnapshot() {
-            return try await transcribeDirectly(
-                apiKey: userAPIKey,
-                boundary: boundary,
-                multipartBody: multipartBody,
-                language: language
-            )
+            additionalHeaders[Self.byokAPIKeyHeader] = userAPIKey
         }
 
         let request = EmberAuthenticatedRequest(
@@ -136,7 +129,9 @@ struct LiveAudioClient: LiveAudioServiceProtocol {
             body: multipartBody,
             contentType: "multipart/form-data; boundary=\(boundary)",
             accept: "application/json",
-            idempotency: .idempotentRead
+            idempotency: .idempotentRead,
+            additionalHeaders: additionalHeaders,
+            timeoutOverride: Self.audioRequestTimeout
         )
 
         let response: EmberAPIResponse
@@ -158,7 +153,7 @@ struct LiveAudioClient: LiveAudioServiceProtocol {
         }
 
         return AudioTranscriptionResult(
-            text: decoded.text.trimmingCharacters(in: .whitespacesAndNewlines),
+            text: Self.sanitizeTranscript(decoded.text),
             language: decoded.language,
             durationSeconds: decoded.durationSeconds,
             simulated: decoded.simulated ?? false
@@ -184,8 +179,9 @@ struct LiveAudioClient: LiveAudioServiceProtocol {
             )
         )
 
+        var additionalHeaders: [String: String] = [:]
         if let userAPIKey = FishAudioSettingsStore.currentAPIKeySnapshot() {
-            return try await synthesizeDirectly(apiKey: userAPIKey, jsonBody: body)
+            additionalHeaders[Self.byokAPIKeyHeader] = userAPIKey
         }
 
         let accept: String
@@ -201,7 +197,9 @@ struct LiveAudioClient: LiveAudioServiceProtocol {
             body: body,
             contentType: "application/json",
             accept: accept,
-            idempotency: .idempotentRead
+            idempotency: .idempotentRead,
+            additionalHeaders: additionalHeaders,
+            timeoutOverride: Self.audioRequestTimeout
         )
 
         let response: EmberAPIResponse
@@ -224,79 +222,9 @@ struct LiveAudioClient: LiveAudioServiceProtocol {
         return response.data
     }
 
-    private func transcribeDirectly(
-        apiKey: String,
-        boundary: String,
-        multipartBody: Data,
-        language: String?
-    ) async throws -> AudioTranscriptionResult {
-        var request = URLRequest(url: Self.directBaseURL.appending(path: "v1/asr"))
-        request.httpMethod = "POST"
-        request.timeoutInterval = 30
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        request.setValue(Self.defaultASRModel, forHTTPHeaderField: "model")
-        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        request.httpBody = multipartBody
-
-        let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await session.data(for: request)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch let urlError as URLError {
-            throw Self.mapURLError(urlError)
-        } catch {
-            throw EmberAudioError.networkFailed
-        }
-        guard let http = response as? HTTPURLResponse else {
-            throw EmberAudioError.upstreamFailed
-        }
-        try Self.validateStatus(http.statusCode)
-
-        guard let decoded = try? JSONDecoder().decode(AudioTranscribeResponseDTO.self, from: data) else {
-            throw EmberAudioError.upstreamFailed
-        }
-        return AudioTranscriptionResult(
-            text: decoded.text.trimmingCharacters(in: .whitespacesAndNewlines),
-            language: decoded.language ?? language,
-            durationSeconds: decoded.durationSeconds,
-            simulated: false
-        )
-    }
-
-    private func synthesizeDirectly(apiKey: String, jsonBody: Data) async throws -> Data {
-        var request = URLRequest(url: Self.directBaseURL.appending(path: "v1/tts"))
-        request.httpMethod = "POST"
-        request.timeoutInterval = 60
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        request.setValue(Self.defaultTTSModel, forHTTPHeaderField: "model")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = jsonBody
-
-        let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await session.data(for: request)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch let urlError as URLError {
-            throw Self.mapURLError(urlError)
-        } catch {
-            throw EmberAudioError.networkFailed
-        }
-        guard let http = response as? HTTPURLResponse else {
-            throw EmberAudioError.upstreamFailed
-        }
-        try Self.validateStatus(http.statusCode)
-        if let contentType = http.value(forHTTPHeaderField: "Content-Type")?.lowercased(),
-           contentType.contains("application/json") || contentType.hasPrefix("text/") {
-            throw EmberAudioError.upstreamFailed
-        }
-        guard !data.isEmpty else {
-            throw EmberAudioError.emptyAudio
-        }
-        return data
+    static func sanitizeTranscript(_ raw: String) -> String {
+        raw.replacingOccurrences(of: #"<\|[^|<>]+\|>"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func mapURLError(_ error: URLError) -> Error {
@@ -320,6 +248,8 @@ struct LiveAudioClient: LiveAudioServiceProtocol {
             throw EmberAudioError.rateLimited
         case 503:
             throw EmberAudioError.unavailable
+        case 504:
+            throw EmberAudioError.timeout
         default:
             throw EmberAudioError.upstreamFailed
         }

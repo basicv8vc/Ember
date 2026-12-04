@@ -231,4 +231,15 @@ final class ConversationVoiceControllerTests: XCTestCase {
         XCTAssertEqual(controller.playbackState, .idle)
         XCTAssertEqual(controller.voiceError, EmberAudioError.upstreamFailed.localizedDescription)
     }
+
+    func testSanitizeTranscriptStripsFishAudioSpeakerTags() {
+        XCTAssertEqual(
+            LiveAudioClient.sanitizeTranscript("<|speaker:0|>你好，我是 Ember。"),
+            "你好，我是 Ember。"
+        )
+        XCTAssertEqual(
+            LiveAudioClient.sanitizeTranscript("  <|speaker:1|>Hello <|pause|> world  "),
+            "Hello  world"
+        )
+    }
 }

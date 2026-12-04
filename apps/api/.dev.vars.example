@@ -5,6 +5,6 @@ EMBER_APPLE_BUNDLE_ID=com.basicv8vc.ember
 # Fish Audio voice input (ASR) & output (TTS) — leave unset for local fake mode, or set key for real Fish Audio API:
 # EMBER_AUDIO_MODE=real
 # FISH_AUDIO_API_KEY=
-# FISH_AUDIO_TTS_MODEL=s3-pro
+# FISH_AUDIO_TTS_MODEL=s3-pro-free
 # FISH_AUDIO_ASR_MODEL=transcribe-1-pro
 # FISH_AUDIO_REFERENCE_ID=

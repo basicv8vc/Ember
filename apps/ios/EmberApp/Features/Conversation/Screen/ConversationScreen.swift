@@ -12,6 +12,7 @@ struct ConversationScreen<HeaderMenu: View, TopNotices: View>: View {
     var onRefresh: (() async -> Void)? = nil
     var workSummary: ConversationWorkSummary? = nil
     var onOpenTasks: (() -> Void)? = nil
+    var onOpenSidebar: (() -> Void)? = nil
     private let headerMenu: HeaderMenu
     private let topNotices: TopNotices
 
@@ -19,6 +20,8 @@ struct ConversationScreen<HeaderMenu: View, TopNotices: View>: View {
     @FocusState private var composerIsFocused: Bool
     @State private var isAttachmentMenuPresented = false
     @State private var isAttachmentMenuOverlayVisible = false
+    @State private var isCompanionSettingsPresented = false
+    @State private var companionStore = EmberCompanionStore.shared
 
     init(
         state: ConversationScreenState,
@@ -32,6 +35,7 @@ struct ConversationScreen<HeaderMenu: View, TopNotices: View>: View {
         onRefresh: (() async -> Void)? = nil,
         workSummary: ConversationWorkSummary? = nil,
         onOpenTasks: (() -> Void)? = nil,
+        onOpenSidebar: (() -> Void)? = nil,
         @ViewBuilder headerMenu: () -> HeaderMenu,
         @ViewBuilder topNotices: () -> TopNotices
     ) {
@@ -46,6 +50,7 @@ struct ConversationScreen<HeaderMenu: View, TopNotices: View>: View {
         self.onRefresh = onRefresh
         self.workSummary = workSummary
         self.onOpenTasks = onOpenTasks
+        self.onOpenSidebar = onOpenSidebar
         self.headerMenu = headerMenu()
         self.topNotices = topNotices()
     }
@@ -61,29 +66,7 @@ struct ConversationScreen<HeaderMenu: View, TopNotices: View>: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-
-            topNotices
-
-            if let workSummary, let onOpenTasks, !state.isLoading {
-                ConversationWorkStatusEntry(summary: workSummary, onOpenTasks: onOpenTasks)
-                    .frame(maxWidth: 680)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-            }
-
-            if state.commandStatus == .acknowledged && showsSubmissionAcknowledgement {
-                Text("conversation.submission.acknowledged", tableName: "Conversation")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: 680, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 6)
-                    .padding(.bottom, 8)
-                    .accessibilityIdentifier("conversation-submission-status")
-            }
-
+        ZStack(alignment: .top) {
             ConversationTimelineView(
                 state: state,
                 showsSuggestions: state.showsEmptyState && state.timeline.isEmpty,
@@ -95,9 +78,29 @@ struct ConversationScreen<HeaderMenu: View, TopNotices: View>: View {
                 replyStopText: replyStopText,
                 emberMessageAuthorText: emberMessageAuthorText,
                 onBackgroundTap: { composerIsFocused = false },
-                onRefresh: onRefresh
+                onRefresh: onRefresh,
+                topContentPadding: 94
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            VStack(spacing: 6) {
+                header
+
+                topNotices
+
+                if state.commandStatus == .acknowledged && showsSubmissionAcknowledgement {
+                    Text("conversation.submission.acknowledged", tableName: "Conversation")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .emberDotGlassCapsule(interactive: false)
+                        .accessibilityIdentifier("conversation-submission-status")
+                }
+            }
+            .background(alignment: .top) {
+                EmberDotTopProgressiveFade(height: 86)
+            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ConversationComposer(
@@ -159,180 +162,110 @@ struct ConversationScreen<HeaderMenu: View, TopNotices: View>: View {
         }
         .background(EmberDesignTokens.chatCanvas.ignoresSafeArea())
         .tint(EmberDesignTokens.chatBrandInk)
+        .fullScreenCover(isPresented: $isCompanionSettingsPresented) {
+            EmberCompanionSettingsSheet(
+                store: companionStore,
+                fallbackName: state.partnerName
+            )
+        }
+        .onAppear {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--ember-open-companion-settings") {
+                isCompanionSettingsPresented = true
+            }
+            #endif
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("conversation-home")
     }
 
     private var header: some View {
-        VStack(spacing: 0) {
-            Group {
-                if dynamicTypeSize.isAccessibilitySize {
-                    wrappedHeaderContent
-                } else {
-                    ViewThatFits(in: .horizontal) {
-                        singleRowHeaderContent
-                        wrappedHeaderContent
+        ZStack(alignment: .top) {
+            HStack(alignment: .top) {
+                if let onOpenSidebar {
+                    Button(action: onOpenSidebar) {
+                        DotMenuGlyph()
+                            .frame(width: 44, height: 44)
+                            .emberDotGlassCircle(interactive: true)
+                            .contentShape(Circle())
                     }
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 8)
-
-            Rectangle()
-                .fill(EmberDesignTokens.chatHairline)
-                .frame(height: 1)
-                .accessibilityHidden(true)
-        }
-        .background(EmberDesignTokens.chatCanvas)
-    }
-
-    private var singleRowHeaderContent: some View {
-        HStack(alignment: .center, spacing: 10) {
-            headerEmblem
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(state.partnerName)
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-
-                headerSubtitleView
-            }
-
-            Spacer(minLength: 4)
-
-            if let pill = state.environmentPill {
-                environmentPillView(pill)
-            }
-
-            headerMenu
-        }
-    }
-
-    private var wrappedHeaderContent: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 10) {
-                headerEmblem
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(state.partnerName)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                        .truncationMode(.tail)
-
-                    headerSubtitleView
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(String(localized: "sidebar.open", table: "Conversation")))
+                    .accessibilityIdentifier("conversation-open-sidebar")
+                } else {
+                    Color.clear.frame(width: 44, height: 44)
                 }
 
-                Spacer(minLength: 4)
+                Spacer()
 
                 headerMenu
             }
+            .padding(.top, 4)
 
-            if let pill = state.environmentPill {
-                environmentPillView(pill)
-                    .padding(.leading, 44)
+            // Centered floating 3D mascot + liquid glass nameplate capsule (Dot 1:1).
+            // Tapping the avatar/nameplate opens the companion customization sheet (name, color, character).
+            Button {
+                isCompanionSettingsPresented = true
+            } label: {
+                VStack(spacing: -8) {
+                    EmberCompanionAvatarView(
+                        character: companionStore.character,
+                        colorTone: companionStore.colorTone,
+                        size: 52,
+                        isAnimated: true,
+                        isThinking: state.replyState == .generating
+                            || state.isSubmitting
+                            || (workSummary?.activeCount ?? 0) > 0,
+                        isUserTyping: composerIsFocused || !draft.isEmpty,
+                        typingProgress: min(1.0, Double(draft.count) / 28.0)
+                    )
+                    .zIndex(1)
+
+                    HStack(spacing: 5) {
+                        Text(companionStore.displayName(fallback: state.partnerName))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+
+                        if let workSummary, workSummary.needsAttentionCount > 0 {
+                            Circle()
+                                .fill(EmberDesignTokens.dotNeedsAttentionAccent)
+                                .frame(width: 7, height: 7)
+                                .accessibilityHidden(true)
+                        } else if let workSummary, workSummary.activeCount > 0 {
+                            Circle()
+                                .fill(EmberDesignTokens.chatUserBubble)
+                                .frame(width: 7, height: 7)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .emberDotGlassCapsule(interactive: true)
+                }
             }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("conversation-header-avatar")
         }
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 4)
+        .frame(maxWidth: 680)
+        .frame(maxWidth: .infinity)
     }
 
-    private var headerEmblem: some View {
-        Image(systemName: "flame.fill")
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(EmberDesignTokens.chatBrandInk)
-            .frame(width: 34, height: 34)
-            .background(EmberDesignTokens.chatAgentBubble, in: Circle())
+    private struct DotMenuGlyph: View {
+        var body: some View {
+            VStack(alignment: .leading, spacing: 5) {
+                Capsule()
+                    .fill(Color.primary)
+                    .frame(width: 17, height: 2)
+                Capsule()
+                    .fill(Color.primary)
+                    .frame(width: 11, height: 2)
+            }
             .accessibilityHidden(true)
-    }
-
-    @ViewBuilder
-    private var headerSubtitleView: some View {
-        if let subtitle = state.headerSubtitle, !subtitle.isEmpty {
-            if let identifier = state.headerSubtitleAccessibilityIdentifier, !identifier.isEmpty {
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier(identifier)
-            } else {
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        } else {
-            Text(String(localized: "conversation.header.subtitle", table: "Conversation"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        }
-    }
-
-    private func environmentPillView(_ pill: ConversationEnvironmentPill) -> some View {
-        HStack(spacing: 4) {
-            if pill.tone == .mock {
-                Image(systemName: "testtube.2")
-                    .font(.caption2.weight(.bold))
-                    .accessibilityHidden(true)
-            }
-            Text(pill.title)
-                .font(.caption2.weight(pill.tone == .mock ? .bold : .semibold))
-                .lineLimit(1)
-        }
-        .foregroundStyle(environmentPillForeground(for: pill.tone))
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(environmentPillBackground(for: pill.tone), in: Capsule())
-        .overlay {
-            Capsule()
-                .strokeBorder(environmentPillBorder(for: pill.tone), lineWidth: 1)
-        }
-        .fixedSize(horizontal: true, vertical: false)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: pill.accessibilityLabel))
-        .accessibilityIdentifier(pill.accessibilityIdentifier)
-    }
-
-    private func environmentPillForeground(for tone: ConversationEnvironmentPill.Tone) -> Color {
-        switch tone {
-        case .mock:
-            EmberDesignTokens.mockPillForeground
-        case .staging:
-            Color(uiColor: .systemTeal)
-        case .custom:
-            Color(uiColor: .systemIndigo)
-        case .cloud:
-            .secondary
-        }
-    }
-
-    private func environmentPillBackground(for tone: ConversationEnvironmentPill.Tone) -> Color {
-        switch tone {
-        case .mock:
-            Color(uiColor: .systemOrange).opacity(0.16)
-        case .staging:
-            Color(uiColor: .systemTeal).opacity(0.12)
-        case .custom:
-            Color(uiColor: .systemIndigo).opacity(0.12)
-        case .cloud:
-            EmberDesignTokens.chatPaper
-        }
-    }
-
-    private func environmentPillBorder(for tone: ConversationEnvironmentPill.Tone) -> Color {
-        switch tone {
-        case .mock:
-            Color(uiColor: .systemOrange).opacity(0.45)
-        case .staging:
-            Color(uiColor: .systemTeal).opacity(0.30)
-        case .custom:
-            Color(uiColor: .systemIndigo).opacity(0.28)
-        case .cloud:
-            EmberDesignTokens.chatHairline
         }
     }
 

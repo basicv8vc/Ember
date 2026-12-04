@@ -13,29 +13,28 @@ enum EmberDesignTokens {
 
     static let minTapTarget: CGFloat = 44
 
-    // Visual V1: shared monochrome adaptive surface tokens across Chat, Tasks, Memory and Schedules.
+    // Dot 1:1 visual tokens: pure black OLED dark canvas, crisp white light canvas,
+    // borderless soft-gray agent bubbles, and vibrant iOS-blue user bubbles.
     static let surfaceCanvas = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.067, green: 0.067, blue: 0.067, alpha: 1)
-            : UIColor(red: 0.980, green: 0.980, blue: 0.980, alpha: 1)
+        traits.userInterfaceStyle == .dark ? .black : .white
     })
 
     static let surfacePaper = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.125, green: 0.125, blue: 0.125, alpha: 1)
+            ? UIColor(red: 0.094, green: 0.094, blue: 0.102, alpha: 1)
             : .white
     })
 
     static let surfaceSubtle = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.161, green: 0.161, blue: 0.161, alpha: 1)
-            : UIColor(red: 0.953, green: 0.953, blue: 0.953, alpha: 1)
+            ? UIColor(red: 0.138, green: 0.138, blue: 0.146, alpha: 1)
+            : UIColor(red: 0.945, green: 0.949, blue: 0.957, alpha: 1)
     })
 
     static let surfaceHairline = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.270, green: 0.270, blue: 0.270, alpha: 1)
-            : UIColor(red: 0.885, green: 0.885, blue: 0.885, alpha: 1)
+            ? UIColor(red: 0.25, green: 0.25, blue: 0.27, alpha: 1.0)
+            : UIColor(red: 0.86, green: 0.86, blue: 0.88, alpha: 1.0)
     })
 
     static let primaryActionFill = Color(uiColor: UIColor { traits in
@@ -52,10 +51,13 @@ enum EmberDesignTokens {
     static let chatPaper = surfacePaper
     static let chatAgentBubble = surfaceSubtle
 
-    static let chatUserBubble = Color(uiColor: UIColor { traits in
+    static let chatUserBubble = Color(uiColor: UIColor(red: 0.0, green: 0.44, blue: 0.92, alpha: 1.0))
+    static let chatUserBubbleForeground = Color.white
+
+    static let dotNeedsAttentionAccent = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.220, green: 0.220, blue: 0.220, alpha: 1)
-            : UIColor(red: 0.914, green: 0.914, blue: 0.914, alpha: 1)
+            ? UIColor(red: 1.0, green: 0.62, blue: 0.24, alpha: 1.0)
+            : UIColor(red: 0.88, green: 0.45, blue: 0.08, alpha: 1.0)
     })
 
     static let chatHairline = surfaceHairline
@@ -185,5 +187,225 @@ extension TaskEventPhase {
         case .retryScheduled: Color(uiColor: .systemBrown)
         case .cancelled: Color(uiColor: .secondaryLabel)
         }
+    }
+}
+
+// MARK: - Dot 1:1 Floating Liquid Glass & Visual Primitives
+
+extension View {
+    @ViewBuilder
+    func emberDotGlassCircle(interactive: Bool = true) -> some View {
+        if #available(iOS 26.0, *) {
+            let glass = interactive ? Glass.regular.interactive() : Glass.regular
+            self
+                .glassEffect(glass, in: Circle())
+                .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 3)
+        } else {
+            self
+                .background(.ultraThinMaterial, in: Circle())
+                .background(EmberDesignTokens.surfacePaper.opacity(0.58), in: Circle())
+                .overlay {
+                    Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
+                }
+                .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 3)
+        }
+    }
+
+    @ViewBuilder
+    func emberDotGlassCapsule(interactive: Bool = true) -> some View {
+        if #available(iOS 26.0, *) {
+            let glass = interactive ? Glass.regular.interactive() : Glass.regular
+            self
+                .glassEffect(glass, in: Capsule())
+                .shadow(color: Color.black.opacity(0.10), radius: 10, x: 0, y: 3)
+        } else {
+            self
+                .background(.ultraThinMaterial, in: Capsule())
+                .background(EmberDesignTokens.surfacePaper.opacity(0.62), in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
+                }
+                .shadow(color: Color.black.opacity(0.10), radius: 10, x: 0, y: 3)
+        }
+    }
+}
+
+/// 1:1 replica of Dot's floating 3D plush cloud mascot with eyes.
+struct EmberDotCloudMascot: View {
+    var size: CGFloat = 46
+
+    var body: some View {
+        ZStack {
+            // Soft 3D multi-lobe cloud silhouette
+            ZStack {
+                Circle()
+                    .frame(width: size * 0.56, height: size * 0.56)
+                    .offset(x: -size * 0.16, y: -size * 0.12)
+                Circle()
+                    .frame(width: size * 0.54, height: size * 0.54)
+                    .offset(x: size * 0.16, y: -size * 0.10)
+                Circle()
+                    .frame(width: size * 0.54, height: size * 0.54)
+                    .offset(x: -size * 0.18, y: size * 0.10)
+                Circle()
+                    .frame(width: size * 0.56, height: size * 0.56)
+                    .offset(x: size * 0.16, y: size * 0.12)
+                Circle()
+                    .frame(width: size * 0.64, height: size * 0.64)
+                    .offset(y: -size * 0.02)
+            }
+            .foregroundStyle(
+                RadialGradient(
+                    colors: [
+                        Color.white,
+                        Color(red: 0.94, green: 0.95, blue: 0.99),
+                        Color(red: 0.84, green: 0.86, blue: 0.94),
+                    ],
+                    center: UnitPoint(x: 0.35, y: 0.25),
+                    startRadius: size * 0.05,
+                    endRadius: size * 0.65
+                )
+            )
+            .shadow(color: Color.black.opacity(0.18), radius: 6, x: 0, y: 3)
+
+            // Cute dark oval eyes
+            HStack(spacing: size * 0.15) {
+                Capsule()
+                    .fill(Color(red: 0.08, green: 0.08, blue: 0.10))
+                    .frame(width: size * 0.085, height: size * 0.14)
+                Capsule()
+                    .fill(Color(red: 0.08, green: 0.08, blue: 0.10))
+                    .frame(width: size * 0.085, height: size * 0.14)
+            }
+            .offset(y: -size * 0.02)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Compact 3D-styled rounded icon badge used in Dot's task inbox, inline task indicator, and detail header.
+struct EmberDotTaskGlyphBadge: View {
+    let symbolName: String
+    let tint: Color
+    var size: CGFloat = 44
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            tint.opacity(0.22),
+                            tint.opacity(0.08),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                        .strokeBorder(tint.opacity(0.22), lineWidth: 0.75)
+                }
+
+            Image(systemName: symbolName)
+                .font(.system(size: size * 0.44, weight: .semibold))
+                .foregroundStyle(tint.gradient)
+                .shadow(color: tint.opacity(0.22), radius: 2, x: 0, y: 1)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+
+    static func descriptor(for title: String, status: TaskStatus) -> (symbol: String, tint: Color) {
+        let lower = title.lowercased()
+        if lower.contains("csv") || lower.contains("budget") || lower.contains("expense") || lower.contains("data") || lower.contains("python") {
+            return ("tablecells.fill", Color(red: 0.22, green: 0.56, blue: 0.96))
+        }
+        if lower.contains("delivery") || lower.contains("package") || lower.contains("cabinet") || lower.contains("ship") {
+            return ("shippingbox.fill", Color(red: 0.76, green: 0.52, blue: 0.30))
+        }
+        if lower.contains("note") || lower.contains("summary") || lower.contains("summarize") || lower.contains("transcript") || lower.contains("meeting") || lower.contains("action") {
+            return ("doc.text.fill", Color(red: 0.94, green: 0.62, blue: 0.16))
+        }
+        if lower.contains("flight") || lower.contains("trip") || lower.contains("travel") {
+            return ("airplane", Color(red: 0.20, green: 0.64, blue: 0.92))
+        }
+        if lower.contains("schedule") || lower.contains("brief") || lower.contains("remind") || lower.contains("calendar") {
+            return ("calendar", Color(red: 0.92, green: 0.36, blue: 0.32))
+        }
+        if status == .waitingApproval {
+            return ("hand.raised.fill", Color(uiColor: .systemOrange))
+        }
+        if status == .completed {
+            return ("checkmark.seal.fill", Color(uiColor: .systemGreen))
+        }
+        return ("shippingbox.fill", Color(red: 0.76, green: 0.52, blue: 0.30))
+    }
+}
+
+/// Three pulsing dots matching Dot's minimal typing/working indicator.
+struct EmberDotTypingDots: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var phase = 0
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<3, id: \.self) { index in
+                Circle()
+                    .fill(Color.secondary.opacity(dotOpacity(for: index)))
+                    .frame(width: 6, height: 6)
+            }
+        }
+        .task {
+            guard !reduceMotion else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(340))
+                phase = (phase + 1) % 3
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func dotOpacity(for index: Int) -> Double {
+        if reduceMotion { return 0.55 }
+        return phase == index ? 0.9 : 0.32
+    }
+}
+
+/// Top progressive blur + canvas fade backdrop matching Dot's floating header depth.
+struct EmberDotTopProgressiveFade: View {
+    var height: CGFloat = 86
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .mask {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black, location: 0.0),
+                            .init(color: .black.opacity(0.72), location: 0.40),
+                            .init(color: .black.opacity(0.0), location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+
+            LinearGradient(
+                stops: [
+                    .init(color: EmberDesignTokens.chatCanvas, location: 0.0),
+                    .init(color: EmberDesignTokens.chatCanvas.opacity(0.78), location: 0.36),
+                    .init(color: EmberDesignTokens.chatCanvas.opacity(0.24), location: 0.70),
+                    .init(color: EmberDesignTokens.chatCanvas.opacity(0.0), location: 1.0),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .frame(height: height)
+        .ignoresSafeArea(edges: .top)
+        .allowsHitTesting(false)
     }
 }

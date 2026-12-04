@@ -12,6 +12,7 @@ struct ConversationTimelineView: View {
     let emberMessageAuthorText: LocalizedStringKey
     let onBackgroundTap: () -> Void
     var onRefresh: (() async -> Void)? = nil
+    var topContentPadding: CGFloat = 18
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -96,7 +97,7 @@ struct ConversationTimelineView: View {
                         .frame(maxWidth: 680, alignment: .leading)
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.horizontal, 16)
-                        .padding(.top, 18)
+                        .padding(.top, topContentPadding)
                         .padding(.bottom, 20)
 
                         Color.clear
@@ -290,7 +291,7 @@ struct ConversationTimelineView: View {
         if entry.id.hasPrefix("conversation-web-sources-") {
             return 6
         }
-        return 18
+        return 10
     }
 }
 
@@ -298,16 +299,16 @@ private struct ConversationEmptyStateView: View {
     let emptyState: ConversationEmptyStateConfiguration?
     let prompts: [String]
     let onPromptSelected: (String) -> Void
+    @State private var companionStore = EmberCompanionStore.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 10) {
-                Image(systemName: "flame.fill")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(EmberDesignTokens.chatBrandInk)
-                    .frame(width: 48, height: 48)
-                    .background(EmberDesignTokens.chatAgentBubble, in: Circle())
-                    .accessibilityHidden(true)
+                EmberCompanionAvatarView(
+                    character: companionStore.character,
+                    colorTone: companionStore.colorTone,
+                    size: 56
+                )
 
                 if let emptyState {
                     Text(emptyState.title)
@@ -488,13 +489,13 @@ private struct ConversationMessageBubble: View {
                     Group {
                         if let linkedText = ConversationCardFormatting.linkifiedPlainText(for: message.text) {
                             Text(linkedText)
-                                .tint(.primary)
+                                .tint(EmberDesignTokens.chatUserBubbleForeground)
                         } else {
                             Text(verbatim: message.text)
                         }
                     }
                     .font(.body)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(EmberDesignTokens.chatUserBubbleForeground)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
@@ -502,9 +503,16 @@ private struct ConversationMessageBubble: View {
                     .padding(.vertical, 10)
                     .background(
                         EmberDesignTokens.chatUserBubble,
-                        in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        in: RoundedRectangle(cornerRadius: 22, style: .continuous)
                     )
-                    .opacity(message.deliveryNote != nil ? 0.92 : 1.0)
+                    .opacity(message.deliveryNote != nil ? 0.90 : 1.0)
+                    .contextMenu {
+                        Button {
+                            UIPasteboard.general.string = message.text
+                        } label: {
+                            Label("Copy", systemImage: "doc.on.doc")
+                        }
+                    }
 
                     if let deliveryNote = message.deliveryNote {
                         Text(deliveryNote)
@@ -522,18 +530,8 @@ private struct ConversationMessageBubble: View {
                 message.accessibilityIdentifierOverride ?? "conversation-message-user"
             )
         } else {
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "flame.fill")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(EmberDesignTokens.chatBrandInk)
-                            .accessibilityHidden(true)
-                        Text(authorText, tableName: "Conversation")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                    }
-
+            HStack(alignment: .bottom, spacing: 0) {
+                VStack(alignment: .leading, spacing: 4) {
                     ConversationMarkdownText(
                         text: message.text,
                         cachesParsedMarkdown: !message.isStreaming
@@ -541,24 +539,39 @@ private struct ConversationMessageBubble: View {
                     .font(.body)
                     .foregroundStyle(.primary)
                     .tint(.primary)
+                    .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .background(
+                        EmberDesignTokens.chatAgentBubble,
+                        in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    )
+                    .opacity(message.deliveryNote != nil ? 0.92 : 1.0)
+                    .contextMenu {
+                        Button {
+                            UIPasteboard.general.string = message.text
+                        } label: {
+                            Label("Copy", systemImage: "doc.on.doc")
+                        }
+                    }
 
                     if let deliveryNote = message.deliveryNote {
                         Text(deliveryNote)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
+                            .padding(.leading, 6)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 2)
-                .opacity(message.deliveryNote != nil ? 0.92 : 1.0)
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(accessibilityMessageLabel)
                 // Keep one stable combined element per message for the existing UX-03/UI tests.
                 .accessibilityIdentifier(
                     message.accessibilityIdentifierOverride ?? "conversation-message-ember"
                 )
+
+                Spacer(minLength: 44)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -676,52 +689,45 @@ private struct ConversationReplyStatusView: View {
         switch state {
         case .idle:
             if isSubmitting {
-                HStack(alignment: .center, spacing: 10) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text("conversation.reply.sending", tableName: "Conversation")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(alignment: .center, spacing: 8) {
+                    EmberDotTypingDots()
                 }
-                .padding(13)
-                .background(EmberDesignTokens.chatAgentBubble, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .background(EmberDesignTokens.chatAgentBubble, in: Capsule())
                 .accessibilityElement(children: .combine)
+                .accessibilityLabel(Text("conversation.reply.sending", tableName: "Conversation"))
                 .accessibilityIdentifier("conversation-sending-reply")
             } else {
                 EmptyView()
             }
         case .generating:
-            HStack(alignment: .center, spacing: 12) {
-                ProgressView()
-                    .controlSize(.small)
-
-                Group {
+            HStack(alignment: .center, spacing: 10) {
+                HStack(spacing: 8) {
+                    EmberDotTypingDots()
                     if isStreaming {
                         Text("conversation.reply.streaming", tableName: "Conversation")
-                    } else {
-                        Text(preparingText, tableName: "Conversation")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(EmberDesignTokens.chatAgentBubble, in: Capsule())
 
                 Button(action: onStopGenerating) {
-                    Label {
-                        Text(stopText, tableName: "Conversation")
-                    } icon: {
-                        Image(systemName: "stop.fill")
-                    }
-                    .font(.subheadline.weight(.semibold))
-                    .frame(minHeight: EmberDesignTokens.minTapTarget)
+                    Image(systemName: "stop.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 34, height: 34)
+                        .background(EmberDesignTokens.chatAgentBubble, in: Circle())
+                        .frame(minWidth: EmberDesignTokens.minTapTarget, minHeight: EmberDesignTokens.minTapTarget)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.bordered)
-                .tint(.secondary)
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(stopText, tableName: "Conversation"))
                 .accessibilityIdentifier("conversation-stop-reply")
             }
-            .padding(13)
-            .background(EmberDesignTokens.chatAgentBubble, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .accessibilityElement(children: .contain)
         case .failed(let message, _):
             HStack(alignment: .top, spacing: 10) {

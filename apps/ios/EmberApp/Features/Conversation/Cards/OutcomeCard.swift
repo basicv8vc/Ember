@@ -23,53 +23,62 @@ public struct OutcomeCard: View {
     }
 
     public var body: some View {
-        ConversationCardSurface {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "doc.text.image")
-                        .font(.title3)
-                        .foregroundStyle(Color(uiColor: .systemGreen))
-                        .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
 
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: 7) {
-                            Text("card.result", tableName: "ConversationCards")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                            if isMockOnly {
-                                ConversationMockTag()
-                            }
-                        }
-                        Text(title)
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                if isMockOnly {
+                    ConversationMockTag()
                 }
 
-                if let summary, !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Text(summary)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                Spacer(minLength: 4)
 
                 if Self.hasReadableContent(readableContent), let readableContent {
-                    ConversationMarkdownText(text: readableContent)
-                        .font(.body)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(11)
-                        .background(
-                            EmberDesignTokens.surfaceSubtle,
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        )
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(EmberDesignTokens.surfaceHairline, lineWidth: 1)
+                    HStack(spacing: 4) {
+                        if let onCopy {
+                            Button(action: onCopy) {
+                                Image(systemName: "doc.on.doc")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 30, height: 30)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(Text("card.copy", tableName: "ConversationCards"))
+                            .accessibilityIdentifier("outcome-copy")
                         }
 
-                    HStack(spacing: 8) {
+                        ShareLink(item: readableContent) {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 30, height: 30)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text("card.share", tableName: "ConversationCards"))
+                        .accessibilityIdentifier("outcome-share")
+                    }
+                }
+            }
+
+            if let summary, !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(summary)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if Self.hasReadableContent(readableContent), let readableContent {
+                ConversationMarkdownText(text: readableContent)
+                    .font(.body)
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contextMenu {
                         if let onCopy {
                             Button(action: onCopy) {
                                 Label {
@@ -78,30 +87,20 @@ public struct OutcomeCard: View {
                                     Image(systemName: "doc.on.doc")
                                 }
                             }
-                            .buttonStyle(.bordered)
-                            .tint(.primary)
-                            .frame(minHeight: 44)
-                            .accessibilityIdentifier("outcome-copy")
                         }
-
-                        ShareLink(item: readableContent) {
-                            Label {
-                                Text("card.share", tableName: "ConversationCards")
-                            } icon: {
-                                Image(systemName: "square.and.arrow.up")
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(.primary)
-                        .frame(minHeight: 44)
-                        .accessibilityIdentifier("outcome-share")
                     }
-                } else {
-                    ConversationCardNotice(textKey: "card.result_unavailable", symbol: "doc.questionmark")
-                        .accessibilityIdentifier("outcome-result-unavailable")
-                }
+            } else {
+                ConversationCardNotice(textKey: "card.result_unavailable", symbol: "doc.questionmark")
+                    .accessibilityIdentifier("outcome-result-unavailable")
             }
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            EmberDesignTokens.chatAgentBubble,
+            in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+        )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("outcome-card")
     }

@@ -70,78 +70,103 @@ public struct TaskActivityCard: View {
 
     public var body: some View {
         let facts = self.facts
-        Button(action: onOpenDetail) {
-            ConversationCardSurface {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "bolt.horizontal.circle.fill")
-                            .font(.title3)
-                            .foregroundStyle(.primary)
-                            .accessibilityHidden(true)
+        let glyph = EmberDotTaskGlyphBadge.descriptor(for: title, status: facts.status)
+        let isMinimalActivePill = facts.isActiveProgress
+            && !facts.cancellationPending
+            && facts.commandInFlight != .cancellingTask
+            && facts.connectionPhase != .disconnected
+            && facts.connectionPhase != .connecting
 
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 7) {
-                                Text("card.task", tableName: "ConversationCards")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.secondary)
+        Button(action: onOpenDetail) {
+            if isMinimalActivePill {
+                // Dot video 00:01-00:05: ultra-light inline task indicator pill with 3D glyph + pulsing dots.
+                HStack(spacing: 10) {
+                    EmberDotTaskGlyphBadge(symbolName: glyph.symbol, tint: glyph.tint, size: 32)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            if facts.capability == .mockOnly {
+                                ConversationMockTag()
+                            }
+                        }
+
+                        if let progressDetail = facts.progressDetail {
+                            Text(progressDetail)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    EmberDotTypingDots()
+                        .padding(.leading, 2)
+
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
+                .padding(.leading, 8)
+                .padding(.trailing, 14)
+                .padding(.vertical, 8)
+                .background(EmberDesignTokens.chatAgentBubble, in: Capsule())
+                .contentShape(Capsule())
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .center, spacing: 12) {
+                        EmberDotTaskGlyphBadge(symbolName: glyph.symbol, tint: glyph.tint, size: 38)
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(title)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
                                 if facts.capability == .mockOnly {
                                     ConversationMockTag()
                                 }
                             }
-                            Text(title)
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .fixedSize(horizontal: false, vertical: true)
+
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(facts.status.designSystemColor)
+                                    .frame(width: 6, height: 6)
+                                    .accessibilityHidden(true)
+                                Text(facts.status.designSystemLabel)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(
+                                        facts.status == .waitingApproval
+                                            ? EmberDesignTokens.dotNeedsAttentionAccent
+                                            : .secondary
+                                    )
+                                if facts.artifactCount > 0 {
+                                    Text("·")
+                                        .font(.caption)
+                                        .foregroundStyle(.tertiary)
+                                    if facts.artifactCount == 1 {
+                                        Text("card.artifact_single", tableName: "ConversationCards")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    } else {
+                                        Text("card.artifact_plural \(facts.artifactCount)", tableName: "ConversationCards")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
                         }
 
-                        Spacer(minLength: 0)
+                        Spacer(minLength: 4)
+
                         Image(systemName: "chevron.right")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.tertiary)
-                            .padding(.top, 4)
                             .accessibilityHidden(true)
-                    }
-
-                    HStack(alignment: .center, spacing: 10) {
-                        HStack(spacing: 6) {
-                            TaskStatusBadge(status: facts.status)
-                            if facts.isActiveProgress && facts.connectionPhase != .disconnected {
-                                ProgressView()
-                                    .controlSize(.mini)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        Spacer(minLength: 0)
-                        if facts.artifactCount > 0 {
-                            Label {
-                                if facts.artifactCount == 1 {
-                                    Text("card.artifact_single", tableName: "ConversationCards")
-                                } else {
-                                    Text("card.artifact_plural \(facts.artifactCount)", tableName: "ConversationCards")
-                                }
-                            } icon: {
-                                Image(systemName: "paperclip")
-                                    .accessibilityHidden(true)
-                            }
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(EmberDesignTokens.surfaceSubtle, in: Capsule())
-                        }
-                        if let updatedAt = facts.updatedAt {
-                            HStack(spacing: 4) {
-                                Image(systemName: "clock")
-                                    .accessibilityHidden(true)
-                                Text("card.updated", tableName: "ConversationCards")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Text(updatedAt, format: .dateTime.month(.abbreviated).day().hour().minute())
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .fixedSize(horizontal: true, vertical: false)
-                        }
                     }
 
                     if let progressDetail = facts.progressDetail {
@@ -164,11 +189,18 @@ public struct TaskActivityCard: View {
                         ConversationCardNotice(textKey: "card.connection_reconnecting", symbol: "wifi")
                     }
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    EmberDesignTokens.chatAgentBubble,
+                    in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             }
-            .contentShape(RoundedRectangle(cornerRadius: 16))
         }
         .buttonStyle(.plain)
-        .frame(minHeight: 44)
+        .frame(minHeight: 44, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityHint(Text("card.task_open_hint", tableName: "ConversationCards"))
         .accessibilityIdentifier("task-activity-card-\(taskID.uuidString.lowercased())")

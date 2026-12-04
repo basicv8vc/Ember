@@ -9,13 +9,14 @@ final class EmberChatMonochromeTokensTests: XCTestCase {
         for style in [UIUserInterfaceStyle.light, .dark] {
             let traits = UITraitCollection(userInterfaceStyle: style)
             let foreground = UIColor.label.resolvedColor(with: traits)
+            let userForeground = resolved(EmberDesignTokens.chatUserBubbleForeground, traits: traits)
             let user = resolved(EmberDesignTokens.chatUserBubble, traits: traits)
             let agent = resolved(EmberDesignTokens.chatAgentBubble, traits: traits)
             let action = resolved(EmberDesignTokens.chatActionFill, traits: traits)
             let actionText = resolved(EmberDesignTokens.chatActionForeground, traits: traits)
 
             XCTAssertGreaterThanOrEqual(
-                contrastRatio(foreground, user), 4.5,
+                contrastRatio(userForeground, user), 4.5,
                 "User text contrast must remain readable in \(style)"
             )
             XCTAssertGreaterThanOrEqual(

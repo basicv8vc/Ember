@@ -518,7 +518,11 @@ private struct ConversationMessageBubble: View {
                         Button {
                             UIPasteboard.general.string = message.text
                         } label: {
-                            Label("Copy", systemImage: "doc.on.doc")
+                            Label("复制", systemImage: "doc.on.doc")
+                        }
+
+                        ShareLink(item: message.text) {
+                            Label("分享", systemImage: "square.and.arrow.up")
                         }
                     }
 
@@ -573,7 +577,11 @@ private struct ConversationMessageBubble: View {
                         Button {
                             UIPasteboard.general.string = message.text
                         } label: {
-                            Label("Copy", systemImage: "doc.on.doc")
+                            Label("复制", systemImage: "doc.on.doc")
+                        }
+
+                        ShareLink(item: message.text) {
+                            Label("分享", systemImage: "square.and.arrow.up")
                         }
                     }
 

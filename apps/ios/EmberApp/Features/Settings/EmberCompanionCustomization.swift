@@ -202,21 +202,23 @@ enum EmberCompanionCharacter: String, CaseIterable, Identifiable, Sendable {
         let rightY: CGFloat
         let width: CGFloat
         let height: CGFloat
+        let maxGazeX: CGFloat
+        let maxGazeY: CGFloat
         let amberRim: Bool
     }
 
     var eyeLayout: EyeLayoutSpec {
         switch self {
         case .mochiPuff:
-            EyeLayoutSpec(leftX: 0.3525, leftY: 0.4922, rightX: 0.6484, rightY: 0.4922, width: 0.070, height: 0.090, amberRim: false)
+            EyeLayoutSpec(leftX: 0.352, leftY: 0.492, rightX: 0.648, rightY: 0.492, width: 0.092, height: 0.120, maxGazeX: 0.095, maxGazeY: 0.085, amberRim: false)
         case .sootBuddy:
-            EyeLayoutSpec(leftX: 0.3780, leftY: 0.4180, rightX: 0.6220, rightY: 0.4180, width: 0.082, height: 0.112, amberRim: true)
+            EyeLayoutSpec(leftX: 0.378, leftY: 0.416, rightX: 0.622, rightY: 0.416, width: 0.105, height: 0.144, maxGazeX: 0.095, maxGazeY: 0.085, amberRim: true)
         case .plushEmber:
-            EyeLayoutSpec(leftX: 0.3867, leftY: 0.6162, rightX: 0.6123, rightY: 0.6162, width: 0.072, height: 0.100, amberRim: false)
+            EyeLayoutSpec(leftX: 0.387, leftY: 0.614, rightX: 0.613, rightY: 0.614, width: 0.094, height: 0.130, maxGazeX: 0.088, maxGazeY: 0.080, amberRim: false)
         case .puffSpark:
-            EyeLayoutSpec(leftX: 0.2949, leftY: 0.4525, rightX: 0.5361, rightY: 0.4525, width: 0.066, height: 0.090, amberRim: false)
+            EyeLayoutSpec(leftX: 0.295, leftY: 0.452, rightX: 0.536, rightY: 0.452, width: 0.088, height: 0.120, maxGazeX: 0.085, maxGazeY: 0.085, amberRim: false)
         case .glassSpirit:
-            EyeLayoutSpec(leftX: 0.3984, leftY: 0.6787, rightX: 0.5996, rightY: 0.6787, width: 0.048, height: 0.076, amberRim: false)
+            EyeLayoutSpec(leftX: 0.399, leftY: 0.674, rightX: 0.601, rightY: 0.674, width: 0.064, height: 0.102, maxGazeX: 0.072, maxGazeY: 0.068, amberRim: false)
         }
     }
 }
@@ -502,21 +504,25 @@ struct EmberCompanionAvatarView: View {
         // - User typing: clearly peeks down toward composer and tracks across as text grows
         // - Thinking: glances upward and drifts left/right
         // - Idle: expressive living eye drift
-        let gazeX: CGFloat
-        let gazeY: CGFloat
+        let rawGazeX: CGFloat
+        let rawGazeY: CGFloat
         if isUserTyping {
-            gazeX = CGFloat((typingProgress - 0.5) * 0.11) * bodySize + parallaxX
-            gazeY = 0.082 * bodySize + parallaxY
+            rawGazeX = CGFloat((typingProgress - 0.5) * 0.11) * bodySize + parallaxX
+            rawGazeY = 0.082 * bodySize + parallaxY
         } else if isThinking && shouldAnimate {
-            gazeX = CGFloat(sin(t * 2.1) * 0.075) * bodySize + parallaxX
-            gazeY = -0.068 * bodySize + parallaxY
+            rawGazeX = CGFloat(sin(t * 2.1) * 0.075) * bodySize + parallaxX
+            rawGazeY = -0.068 * bodySize + parallaxY
         } else if shouldAnimate {
-            gazeX = CGFloat(sin(t * 0.72) * 0.030) * bodySize + parallaxX
-            gazeY = CGFloat(cos(t * 0.58) * 0.018) * bodySize + parallaxY
+            rawGazeX = CGFloat(sin(t * 0.72) * 0.030) * bodySize + parallaxX
+            rawGazeY = CGFloat(cos(t * 0.58) * 0.018) * bodySize + parallaxY
         } else {
-            gazeX = 0
-            gazeY = 0
+            rawGazeX = 0
+            rawGazeY = 0
         }
+
+        // Smooth tanh soft-clamp so extreme combined tilt + rub + typing never pushes eyes off the face
+        let gazeX = softClamp(rawGazeX, limit: layout.maxGazeX * bodySize)
+        let gazeY = softClamp(rawGazeY, limit: layout.maxGazeY * bodySize)
 
         let effectiveScaleY: CGFloat = (isSquished || isRubbing)
             ? 0.22
@@ -538,6 +544,11 @@ struct EmberCompanionAvatarView: View {
         .animation(.spring(response: 0.28, dampingFraction: 0.82), value: isUserTyping)
         .animation(.spring(response: 0.24, dampingFraction: 0.85), value: typingProgress)
         .frame(width: bodySize, height: bodySize)
+    }
+
+    private func softClamp(_ value: CGFloat, limit: CGFloat) -> CGFloat {
+        guard limit > 0 else { return 0 }
+        return limit * CGFloat(tanh(Double(value / limit)))
     }
 
     private func glossyEye(

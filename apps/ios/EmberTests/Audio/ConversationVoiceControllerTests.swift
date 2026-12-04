@@ -75,6 +75,10 @@ final class ConversationVoiceControllerTests: XCTestCase {
             )
         }
 
+        func setSynthesizeError(_ error: Error?) {
+            synthesizeError = error
+        }
+
         func synthesize(text: String, format: String, referenceID: String?) async throws -> Data {
             synthesizedTexts.append(text)
             if let synthesizeError { throw synthesizeError }
@@ -199,5 +203,32 @@ final class ConversationVoiceControllerTests: XCTestCase {
         XCTAssertTrue(text.contains("name=\"language\""))
         XCTAssertTrue(text.contains("\r\nzh\r\n"))
         XCTAssertTrue(text.contains("--TestBoundary--"))
+    }
+
+    func testInferAudioFormatDetectsWavAndDefaultsToMp3() {
+        let wav = MockAudioService.minimalSilentWav()
+        let wavFormat = AVConversationAudioPlayer.inferAudioFormat(from: wav)
+        XCTAssertEqual(wavFormat.fileExtension, "wav")
+
+        let mp3 = Data([0xFF, 0xFB, 0x90, 0x00])
+        let mp3Format = AVConversationAudioPlayer.inferAudioFormat(from: mp3)
+        XCTAssertEqual(mp3Format.fileExtension, "mp3")
+    }
+
+    func testSynthesizeNetworkFailureDoesNotReportPlaybackFailed() async throws {
+        let service = StubAudioService()
+        await service.setSynthesizeError(URLError(.timedOut))
+        let controller = ConversationVoiceController(
+            service: service,
+            recorder: StubAudioRecorder(),
+            player: StubAudioPlayer(),
+            userDefaults: makeIsolatedDefaults()
+        )
+
+        controller.togglePlayback(messageID: "msg-timeout", text: "Hello")
+        try await Task.sleep(for: .milliseconds(50))
+
+        XCTAssertEqual(controller.playbackState, .idle)
+        XCTAssertEqual(controller.voiceError, EmberAudioError.upstreamFailed.localizedDescription)
     }
 }

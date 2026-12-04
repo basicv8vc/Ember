@@ -11,11 +11,14 @@ enum EmberAudioError: Error, Equatable, LocalizedError, Sendable {
     case unavailable
     case invalidInput(String)
     case rateLimited
+    case timeout
+    case networkFailed
     case upstreamFailed
     case emptyAudio
     case microphonePermissionDenied
     case recorderFailed
     case playbackFailed
+    case playbackFailedWithReason(String)
 
     var errorDescription: String? {
         switch self {
@@ -25,6 +28,10 @@ enum EmberAudioError: Error, Equatable, LocalizedError, Sendable {
             return detail
         case .rateLimited:
             return "语音服务请求过于频繁，请稍后重试。"
+        case .timeout:
+            return "语音服务响应超时，请稍后重试。"
+        case .networkFailed:
+            return "语音服务网络连接失败，请检查网络后重试。"
         case .upstreamFailed:
             return "语音服务暂时不可用，请稍后重试。"
         case .emptyAudio:
@@ -35,6 +42,8 @@ enum EmberAudioError: Error, Equatable, LocalizedError, Sendable {
             return "无法启动麦克风录音，请重试。"
         case .playbackFailed:
             return "音频播放失败，请重试。"
+        case .playbackFailedWithReason(let reason):
+            return "音频播放失败（\(reason)）"
         }
     }
 }
@@ -130,7 +139,18 @@ struct LiveAudioClient: LiveAudioServiceProtocol {
             idempotency: .idempotentRead
         )
 
-        let response = try await auth.authorizedRequest(request)
+        let response: EmberAPIResponse
+        do {
+            response = try await auth.authorizedRequest(request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as EmberAudioError {
+            throw error
+        } catch let urlError as URLError {
+            throw Self.mapURLError(urlError)
+        } catch {
+            throw EmberAudioError.upstreamFailed
+        }
         try Self.validateStatus(response.statusCode)
 
         guard let decoded = try? JSONDecoder().decode(AudioTranscribeResponseDTO.self, from: response.data) else {
@@ -184,7 +204,18 @@ struct LiveAudioClient: LiveAudioServiceProtocol {
             idempotency: .idempotentRead
         )
 
-        let response = try await auth.authorizedRequest(request)
+        let response: EmberAPIResponse
+        do {
+            response = try await auth.authorizedRequest(request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as EmberAudioError {
+            throw error
+        } catch let urlError as URLError {
+            throw Self.mapURLError(urlError)
+        } catch {
+            throw EmberAudioError.upstreamFailed
+        }
         try Self.validateStatus(response.statusCode)
 
         guard !response.data.isEmpty else {
@@ -207,7 +238,17 @@ struct LiveAudioClient: LiveAudioServiceProtocol {
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.httpBody = multipartBody
 
-        let (data, response) = try await session.data(for: request)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let urlError as URLError {
+            throw Self.mapURLError(urlError)
+        } catch {
+            throw EmberAudioError.networkFailed
+        }
         guard let http = response as? HTTPURLResponse else {
             throw EmberAudioError.upstreamFailed
         }
@@ -227,21 +268,46 @@ struct LiveAudioClient: LiveAudioServiceProtocol {
     private func synthesizeDirectly(apiKey: String, jsonBody: Data) async throws -> Data {
         var request = URLRequest(url: Self.directBaseURL.appending(path: "v1/tts"))
         request.httpMethod = "POST"
-        request.timeoutInterval = 30
+        request.timeoutInterval = 60
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         request.setValue(Self.defaultTTSModel, forHTTPHeaderField: "model")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = jsonBody
 
-        let (data, response) = try await session.data(for: request)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let urlError as URLError {
+            throw Self.mapURLError(urlError)
+        } catch {
+            throw EmberAudioError.networkFailed
+        }
         guard let http = response as? HTTPURLResponse else {
             throw EmberAudioError.upstreamFailed
         }
         try Self.validateStatus(http.statusCode)
+        if let contentType = http.value(forHTTPHeaderField: "Content-Type")?.lowercased(),
+           contentType.contains("application/json") || contentType.hasPrefix("text/") {
+            throw EmberAudioError.upstreamFailed
+        }
         guard !data.isEmpty else {
             throw EmberAudioError.emptyAudio
         }
         return data
+    }
+
+    private static func mapURLError(_ error: URLError) -> Error {
+        switch error.code {
+        case .cancelled:
+            return CancellationError()
+        case .timedOut:
+            return EmberAudioError.timeout
+        default:
+            return EmberAudioError.networkFailed
+        }
     }
 
     private static func validateStatus(_ statusCode: Int) throws {

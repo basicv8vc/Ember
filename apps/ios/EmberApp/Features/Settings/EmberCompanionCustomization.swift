@@ -609,15 +609,26 @@ struct EmberCompanionSettingsSheet: View {
     @State private var draftName: String
     @State private var selectedColor: EmberCompanionColorTone
     @State private var selectedCharacter: EmberCompanionCharacter
+    @State private var draftFishAudioAPIKey: String
+    @State private var draftFishAudioReferenceID: String
+    @State private var draftAutoReadMode: EmberVoiceAutoReadMode
+    @State private var isAPIKeyVisible = false
     @State private var pokeCount = 0
     @FocusState private var isNameFocused: Bool
 
-    init(store: EmberCompanionStore, fallbackName: String) {
+    init(
+        store: EmberCompanionStore,
+        fallbackName: String,
+        audioSettings: FishAudioSettingsStore = .shared
+    ) {
         self.store = store
         self.fallbackName = fallbackName
         _draftName = State(initialValue: store.customName)
         _selectedColor = State(initialValue: store.colorTone)
         _selectedCharacter = State(initialValue: store.character)
+        _draftFishAudioAPIKey = State(initialValue: audioSettings.apiKey)
+        _draftFishAudioReferenceID = State(initialValue: audioSettings.referenceID)
+        _draftAutoReadMode = State(initialValue: audioSettings.autoReadMode)
     }
 
     var body: some View {
@@ -743,6 +754,9 @@ struct EmberCompanionSettingsSheet: View {
                             .padding(.horizontal, 20)
                         }
                     }
+
+                    // 语音 · Fish Audio
+                    fishAudioSettingsSection
                 }
                 .padding(.bottom, 36)
             }
@@ -750,6 +764,189 @@ struct EmberCompanionSettingsSheet: View {
         }
         .background(EmberDesignTokens.surfaceCanvas.ignoresSafeArea())
         .accessibilityIdentifier("companion-settings-sheet")
+    }
+
+    private var hasDraftAPIKey: Bool {
+        !draftFishAudioAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var fishAudioSettingsSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Text("声音")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(hasDraftAPIKey ? Color(uiColor: .systemGreen) : Color.secondary.opacity(0.45))
+                        .frame(width: 6, height: 6)
+
+                    Text(hasDraftAPIKey ? "Fish Audio 已就绪" : "Fish Audio")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(hasDraftAPIKey ? Color.primary : Color.secondary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(
+                    EmberDesignTokens.surfaceSubtle.opacity(0.65),
+                    in: Capsule()
+                )
+                .accessibilityIdentifier("companion-fish-audio-status")
+            }
+            .padding(.horizontal, 20)
+
+            VStack(alignment: .leading, spacing: 18) {
+                // Auto-read mode: tactile pill segmented control
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("自动朗读回复")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+
+                        Spacer()
+
+                        Text("长按回复可随时朗读")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    HStack(spacing: 4) {
+                        ForEach(EmberVoiceAutoReadMode.allCases) { mode in
+                            let isSelected = draftAutoReadMode == mode
+                            Button {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                    draftAutoReadMode = mode
+                                }
+                            } label: {
+                                Text(mode.title)
+                                    .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                                    .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                                    .background {
+                                        if isSelected {
+                                            Capsule(style: .continuous)
+                                                .fill(EmberDesignTokens.chatPaper)
+                                                .shadow(color: Color.black.opacity(0.08), radius: 4, x: 0, y: 1.5)
+                                        }
+                                    }
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("companion-fish-audio-mode-\(mode.rawValue)")
+                        }
+                    }
+                    .padding(4)
+                    .background(
+                        EmberDesignTokens.surfaceSubtle.opacity(0.75),
+                        in: Capsule(style: .continuous)
+                    )
+                    .accessibilityIdentifier("companion-fish-audio-auto-read-mode")
+                }
+
+                // API Key pill input
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("API Key")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 4)
+
+                    HStack(spacing: 10) {
+                        Image(systemName: "key.fill")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 18)
+
+                        Group {
+                            if isAPIKeyVisible {
+                                TextField("输入 Fish Audio API Key", text: $draftFishAudioAPIKey)
+                            } else {
+                                SecureField("输入 Fish Audio API Key", text: $draftFishAudioAPIKey)
+                            }
+                        }
+                        .font(.subheadline)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .textContentType(.password)
+                        .accessibilityIdentifier("companion-fish-audio-api-key")
+
+                        if !draftFishAudioAPIKey.isEmpty {
+                            Button {
+                                draftFishAudioAPIKey = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("清除 API Key")
+                        }
+
+                        Button {
+                            isAPIKeyVisible.toggle()
+                        } label: {
+                            Image(systemName: isAPIKeyVisible ? "eye.slash" : "eye")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 28, height: 28)
+                                .background(EmberDesignTokens.chatPaper.opacity(0.85), in: Circle())
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(isAPIKeyVisible ? "隐藏 API Key" : "显示 API Key")
+                        .accessibilityIdentifier("companion-fish-audio-toggle-visibility")
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(
+                        EmberDesignTokens.surfaceSubtle.opacity(0.55),
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    )
+                }
+
+                // Voice Reference ID pill input
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("专属音色 ID（可选）")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 4)
+
+                    HStack(spacing: 10) {
+                        Image(systemName: "waveform")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 18)
+
+                        TextField("留空使用默认音色", text: $draftFishAudioReferenceID)
+                            .font(.subheadline)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .accessibilityIdentifier("companion-fish-audio-reference-id")
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(
+                        EmberDesignTokens.surfaceSubtle.opacity(0.55),
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    )
+                }
+            }
+            .padding(18)
+            .background(
+                EmberDesignTokens.chatPaper,
+                in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+            )
+            .shadow(color: Color.black.opacity(0.05), radius: 14, x: 0, y: 4)
+            .padding(.horizontal, 20)
+
+            Text("API Key 仅加密保存在本机钥匙串中，用于语音识别与播报。")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .padding(.horizontal, 28)
+        }
     }
 
     private var topBar: some View {
@@ -775,6 +972,11 @@ struct EmberCompanionSettingsSheet: View {
                     name: draftName,
                     colorTone: selectedColor,
                     character: selectedCharacter
+                )
+                FishAudioSettingsStore.shared.save(
+                    apiKey: draftFishAudioAPIKey,
+                    referenceID: draftFishAudioReferenceID,
+                    autoReadMode: draftAutoReadMode
                 )
                 dismiss()
             } label: {

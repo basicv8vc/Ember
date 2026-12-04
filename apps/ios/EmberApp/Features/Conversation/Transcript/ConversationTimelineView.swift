@@ -12,6 +12,7 @@ struct ConversationTimelineView: View {
     let emberMessageAuthorText: LocalizedStringKey
     let onBackgroundTap: () -> Void
     var onRefresh: (() async -> Void)? = nil
+    var onToggleSpeakMessage: ((String, String) -> Void)? = nil
     var topContentPadding: CGFloat = 18
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -275,7 +276,12 @@ struct ConversationTimelineView: View {
     private func timelineRow(_ entry: ConversationTimelineEntry) -> some View {
         switch entry {
         case .message(let message):
-            ConversationMessageBubble(message: message, authorText: emberMessageAuthorText)
+            ConversationMessageBubble(
+                message: message,
+                authorText: emberMessageAuthorText,
+                voicePlaybackState: state.voicePlaybackState,
+                onToggleSpeak: onToggleSpeakMessage
+            )
         case .activity(let activity):
             ConversationActivityRow(activity: activity)
         case .inlineContent(let content):
@@ -463,6 +469,8 @@ private struct ConversationEmptyStateView: View {
 private struct ConversationMessageBubble: View {
     let message: ConversationMessagePresentation
     let authorText: LocalizedStringKey
+    var voicePlaybackState: ConversationVoicePlaybackState = .idle
+    var onToggleSpeak: ((String, String) -> Void)? = nil
 
     private var isUser: Bool {
         message.author == .user
@@ -510,7 +518,11 @@ private struct ConversationMessageBubble: View {
                         Button {
                             UIPasteboard.general.string = message.text
                         } label: {
-                            Label("Copy", systemImage: "doc.on.doc")
+                            Label("复制", systemImage: "doc.on.doc")
+                        }
+
+                        ShareLink(item: message.text) {
+                            Label("分享", systemImage: "square.and.arrow.up")
                         }
                     }
 
@@ -550,10 +562,26 @@ private struct ConversationMessageBubble: View {
                     )
                     .opacity(message.deliveryNote != nil ? 0.92 : 1.0)
                     .contextMenu {
+                        if let onToggleSpeak, !message.isStreaming {
+                            let isActive = voicePlaybackState.activeMessageID == message.id
+                            Button {
+                                onToggleSpeak(message.id, message.text)
+                            } label: {
+                                Label(
+                                    isActive ? "停止朗读" : "朗读",
+                                    systemImage: isActive ? "stop.circle" : "speaker.wave.2"
+                                )
+                            }
+                        }
+
                         Button {
                             UIPasteboard.general.string = message.text
                         } label: {
-                            Label("Copy", systemImage: "doc.on.doc")
+                            Label("复制", systemImage: "doc.on.doc")
+                        }
+
+                        ShareLink(item: message.text) {
+                            Label("分享", systemImage: "square.and.arrow.up")
                         }
                     }
 
@@ -571,10 +599,47 @@ private struct ConversationMessageBubble: View {
                     message.accessibilityIdentifierOverride ?? "conversation-message-ember"
                 )
 
+                // Zero permanent chrome beside replies: only show a temporary stop pill while
+                // this specific message is actively loading or speaking.
+                if let onToggleSpeak,
+                   !message.isStreaming,
+                   voicePlaybackState.activeMessageID == message.id {
+                    activeSpeakingPill(onToggleSpeak: onToggleSpeak)
+                        .padding(.leading, 6)
+                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                }
+
                 Spacer(minLength: 44)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    @ViewBuilder
+    private func activeSpeakingPill(onToggleSpeak: @escaping (String, String) -> Void) -> some View {
+        let isLoading = voicePlaybackState == .loading(messageID: message.id)
+
+        Button {
+            onToggleSpeak(message.id, message.text)
+        } label: {
+            Group {
+                if isLoading {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Image(systemName: "waveform")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(EmberDesignTokens.chatUserBubble)
+                        .symbolEffect(.variableColor.iterative, isActive: true)
+                }
+            }
+            .frame(width: 28, height: 28)
+            .background(EmberDesignTokens.chatUserBubble.opacity(0.10), in: Circle())
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isLoading ? "正在生成语音，点击取消" : "正在朗读，点击停止")
+        .accessibilityIdentifier("conversation-message-speak-\(message.id)")
     }
 }
 

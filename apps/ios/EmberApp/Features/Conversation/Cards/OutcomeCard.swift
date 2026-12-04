@@ -35,34 +35,6 @@ public struct OutcomeCard: View {
                 }
 
                 Spacer(minLength: 4)
-
-                if Self.hasReadableContent(readableContent), let readableContent {
-                    HStack(spacing: 4) {
-                        if let onCopy {
-                            Button(action: onCopy) {
-                                Image(systemName: "doc.on.doc")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 30, height: 30)
-                                    .contentShape(Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(Text("card.copy", tableName: "ConversationCards"))
-                            .accessibilityIdentifier("outcome-copy")
-                        }
-
-                        ShareLink(item: readableContent) {
-                            Image(systemName: "square.and.arrow.up")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 30, height: 30)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(Text("card.share", tableName: "ConversationCards"))
-                        .accessibilityIdentifier("outcome-share")
-                    }
-                }
             }
 
             if let summary, !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -78,17 +50,6 @@ public struct OutcomeCard: View {
                     .foregroundStyle(.primary)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .contextMenu {
-                        if let onCopy {
-                            Button(action: onCopy) {
-                                Label {
-                                    Text("card.copy", tableName: "ConversationCards")
-                                } icon: {
-                                    Image(systemName: "doc.on.doc")
-                                }
-                            }
-                        }
-                    }
             } else {
                 ConversationCardNotice(textKey: "card.result_unavailable", symbol: "doc.questionmark")
                     .accessibilityIdentifier("outcome-result-unavailable")
@@ -101,6 +62,29 @@ public struct OutcomeCard: View {
             EmberDesignTokens.chatAgentBubble,
             in: RoundedRectangle(cornerRadius: 22, style: .continuous)
         )
+        .contextMenu {
+            if Self.hasReadableContent(readableContent), let readableContent {
+                if let onCopy {
+                    Button(action: onCopy) {
+                        Label {
+                            Text("card.copy", tableName: "ConversationCards")
+                        } icon: {
+                            Image(systemName: "doc.on.doc")
+                        }
+                    }
+                    .accessibilityIdentifier("outcome-copy")
+                }
+
+                ShareLink(item: readableContent) {
+                    Label {
+                        Text("card.share", tableName: "ConversationCards")
+                    } icon: {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                }
+                .accessibilityIdentifier("outcome-share")
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("outcome-card")
     }

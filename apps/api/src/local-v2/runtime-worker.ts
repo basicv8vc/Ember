@@ -8,6 +8,7 @@ import {
   type ResolvedMessageAttachment,
 } from '@ember/runtime-v2';
 import { createLocalV2EdgeWorker } from './edge-worker.js';
+import { resolveV2AudioGateway } from './fish-audio.js';
 import { resolveV2ModelRuntime } from './model-runtime.js';
 import {
   createD1RecoveryReadiness,
@@ -24,12 +25,14 @@ export { AgentHeadDO } from './runtime-head.js';
 export default {
   fetch(request: Request, env: LocalRuntimeEnv, ctx: { waitUntil(work: Promise<void>): void }) {
     const modelRuntime = resolveV2ModelRuntime(env);
+    const audioGateway = resolveV2AudioGateway(env);
     const allowedHosts = resolveV2AllowedHosts(env);
     const sessions =
       env.EMBER_ENV === 'v2-staging' ? createStagingV2Sessions(env) : createLocalSessions(env);
     return createLocalV2EdgeWorker({
       sessions,
       allowedHosts,
+      audioGateway,
       readiness: createD1RecoveryReadiness(env.D1_RECOVERY),
       ...(env.EMBER_BLOBS === undefined ? {} : { r2Bucket: env.EMBER_BLOBS }),
       async resolveAgentHead(auth) {

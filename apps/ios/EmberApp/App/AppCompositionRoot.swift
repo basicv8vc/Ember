@@ -148,6 +148,7 @@ private enum LiveComposition {
         let taskRepository = LiveB1SessionTaskRepository(auth: auth)
         let scheduleRepository = LiveProactiveScheduleRepository(auth: auth)
         let memoryRepository = LivePersonalMemoryRepository(auth: auth)
+        let audioService = LiveAudioClient(auth: auth)
         // Process-local caches only: identity is re-established by `bootstrap()` on every entry, so
         // this is not the security boundary and may settle asynchronously.
         Task { await auth.registerSignOutCleanup { await repository.clearOnLogout() } }
@@ -157,6 +158,7 @@ private enum LiveComposition {
             taskRepository: taskRepository,
             scheduleRepository: scheduleRepository,
             memoryRepository: memoryRepository,
+            audioService: audioService,
             cloudBaseURL: target.baseURL,
             deviceAuthProvider: auth,
             environmentBadge: target.environmentBadge
@@ -238,6 +240,7 @@ private enum MockB3Composition {
             taskRepository: taskRepository,
             scheduleRepository: scheduleRepository,
             memoryRepository: memoryRepository,
+            audioService: MockAudioService(),
             isMockMode: true,
             initialStagedAttachments: initialAttachments
         )

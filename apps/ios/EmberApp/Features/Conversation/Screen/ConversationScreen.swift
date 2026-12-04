@@ -79,6 +79,7 @@ struct ConversationScreen<HeaderMenu: View, TopNotices: View>: View {
                 emberMessageAuthorText: emberMessageAuthorText,
                 onBackgroundTap: { composerIsFocused = false },
                 onRefresh: onRefresh,
+                onToggleSpeakMessage: actions.onToggleSpeakMessage,
                 topContentPadding: 94
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -124,6 +125,13 @@ struct ConversationScreen<HeaderMenu: View, TopNotices: View>: View {
                 onPickAttachment: actions.onPickAttachment,
                 onRemoveAttachment: actions.onRemoveAttachment,
                 onStopGenerating: actions.stopGenerating,
+                voiceRecordingState: state.voiceRecordingState,
+                voiceRecordingDuration: state.voiceRecordingDuration,
+                voiceRecordingLevels: state.voiceRecordingLevels,
+                voiceError: state.voiceError,
+                onToggleVoiceRecording: actions.onToggleVoiceRecording,
+                onCancelVoiceRecording: actions.onCancelVoiceRecording,
+                onDismissVoiceError: actions.onDismissVoiceError,
                 onSend: actions.send
             )
         }

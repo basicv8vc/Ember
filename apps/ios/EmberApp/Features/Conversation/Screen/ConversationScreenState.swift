@@ -75,6 +75,11 @@ struct ConversationScreenState {
     var attachments: [ComposerAttachment] = []
     var isUploadingAttachment = false
     var attachmentError: String? = nil
+    var voiceRecordingState: ConversationVoiceRecordingState = .idle
+    var voiceRecordingDuration: TimeInterval = 0
+    var voiceRecordingLevels: [CGFloat] = []
+    var voicePlaybackState: ConversationVoicePlaybackState = .idle
+    var voiceError: String? = nil
 }
 
 enum ConversationReplyState: Equatable {
@@ -178,6 +183,10 @@ struct ConversationScreenActions {
     var onChoosePhoto: (() -> Void)?
     var onPickAttachment: (() -> Void)?
     var onRemoveAttachment: ((UUID) -> Void)?
+    var onToggleVoiceRecording: (() -> Void)?
+    var onCancelVoiceRecording: (() -> Void)?
+    var onDismissVoiceError: (() -> Void)?
+    var onToggleSpeakMessage: ((String, String) -> Void)?
 
     init(
         send: @escaping (String) -> Void,
@@ -188,7 +197,11 @@ struct ConversationScreenActions {
         onTakePhoto: (() -> Void)? = nil,
         onChoosePhoto: (() -> Void)? = nil,
         onPickAttachment: (() -> Void)? = nil,
-        onRemoveAttachment: ((UUID) -> Void)? = nil
+        onRemoveAttachment: ((UUID) -> Void)? = nil,
+        onToggleVoiceRecording: (() -> Void)? = nil,
+        onCancelVoiceRecording: (() -> Void)? = nil,
+        onDismissVoiceError: (() -> Void)? = nil,
+        onToggleSpeakMessage: ((String, String) -> Void)? = nil
     ) {
         self.send = send
         self.retry = retry
@@ -199,5 +212,9 @@ struct ConversationScreenActions {
         self.onChoosePhoto = onChoosePhoto
         self.onPickAttachment = onPickAttachment
         self.onRemoveAttachment = onRemoveAttachment
+        self.onToggleVoiceRecording = onToggleVoiceRecording
+        self.onCancelVoiceRecording = onCancelVoiceRecording
+        self.onDismissVoiceError = onDismissVoiceError
+        self.onToggleSpeakMessage = onToggleSpeakMessage
     }
 }

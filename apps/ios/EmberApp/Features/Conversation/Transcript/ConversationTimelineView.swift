@@ -600,16 +600,19 @@ private struct ConversationMessageBubble: View {
                 )
 
                 // Zero permanent chrome beside replies: only show a temporary stop pill while
-                // this specific message is actively loading or speaking.
-                if let onToggleSpeak,
-                   !message.isStreaming,
-                   voicePlaybackState.activeMessageID == message.id {
+                // this specific message is actively loading or speaking. Consume the existing
+                // 44pt trailing gutter (6pt gap + 28pt pill + 10pt spacer = 44pt) so the bubble
+                // width never shrinks or reflows when playback starts.
+                let showsSpeakingPill = onToggleSpeak != nil
+                    && !message.isStreaming
+                    && voicePlaybackState.activeMessageID == message.id
+                if let onToggleSpeak, showsSpeakingPill {
                     activeSpeakingPill(onToggleSpeak: onToggleSpeak)
                         .padding(.leading, 6)
                         .transition(.opacity.combined(with: .scale(scale: 0.9)))
                 }
 
-                Spacer(minLength: 44)
+                Spacer(minLength: showsSpeakingPill ? 10 : 44)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

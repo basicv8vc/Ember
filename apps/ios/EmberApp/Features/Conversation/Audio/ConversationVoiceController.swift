@@ -96,6 +96,7 @@ final class AVConversationAudioRecorder: NSObject, ConversationAudioRecording {
         activeRecorder.stop()
         recorder = nil
         recordingURL = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         defer { try? FileManager.default.removeItem(at: url) }
 
         let data = try Data(contentsOf: url)
@@ -106,11 +107,15 @@ final class AVConversationAudioRecorder: NSObject, ConversationAudioRecording {
     }
 
     func cancelRecording() {
+        let wasRecording = recorder != nil
         recorder?.stop()
         recorder = nil
         if let url = recordingURL {
             try? FileManager.default.removeItem(at: url)
             recordingURL = nil
+        }
+        if wasRecording {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
     }
 }
@@ -119,17 +124,45 @@ final class AVConversationAudioRecorder: NSObject, ConversationAudioRecording {
 final class AVConversationAudioPlayer: NSObject, ConversationAudioPlaying, AVAudioPlayerDelegate {
     var onFinished: (@MainActor () -> Void)?
     private var player: AVAudioPlayer?
+    private var tempFileURL: URL?
 
     func play(data: Data) throws {
         stop()
 
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-        try session.setActive(true)
+        guard !data.isEmpty else {
+            throw EmberAudioError.emptyAudio
+        }
 
-        let audioPlayer = try AVAudioPlayer(data: data)
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, mode: .default, options: [])
+            try session.setActive(true)
+        } catch {
+            let nsError = error as NSError
+            throw EmberAudioError.playbackFailedWithReason("音频会话异常 \(nsError.code)")
+        }
+
+        let format = Self.inferAudioFormat(from: data)
+        let audioPlayer: AVAudioPlayer
+        if let inMemoryPlayer = try? AVAudioPlayer(data: data, fileTypeHint: format.fileTypeHint) {
+            audioPlayer = inMemoryPlayer
+        } else {
+            do {
+                let url = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("ember-tts-\(UUID().uuidString).\(format.fileExtension)")
+                try data.write(to: url, options: .atomic)
+                tempFileURL = url
+                audioPlayer = try AVAudioPlayer(contentsOf: url, fileTypeHint: format.fileTypeHint)
+            } catch {
+                cleanupTempFile()
+                let nsError = error as NSError
+                throw EmberAudioError.playbackFailedWithReason("解码失败 \(nsError.code)")
+            }
+        }
+
         audioPlayer.delegate = self
         guard audioPlayer.prepareToPlay(), audioPlayer.play() else {
+            cleanupTempFile()
             throw EmberAudioError.playbackFailed
         }
         player = audioPlayer
@@ -138,12 +171,29 @@ final class AVConversationAudioPlayer: NSObject, ConversationAudioPlaying, AVAud
     func stop() {
         player?.stop()
         player = nil
+        cleanupTempFile()
+    }
+
+    private func cleanupTempFile() {
+        if let url = tempFileURL {
+            try? FileManager.default.removeItem(at: url)
+            tempFileURL = nil
+        }
+    }
+
+    static func inferAudioFormat(from data: Data) -> (fileTypeHint: String, fileExtension: String) {
+        if data.count >= 4,
+           data[0] == 0x52, data[1] == 0x49, data[2] == 0x46, data[3] == 0x46 { // "RIFF"
+            return (AVFileType.wav.rawValue, "wav")
+        }
+        return (AVFileType.mp3.rawValue, "mp3")
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.player = nil
+            self.cleanupTempFile()
             self.onFinished?()
         }
     }
@@ -152,6 +202,7 @@ final class AVConversationAudioPlayer: NSObject, ConversationAudioPlaying, AVAud
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.player = nil
+            self.cleanupTempFile()
             self.onFinished?()
         }
     }
@@ -415,13 +466,25 @@ final class ConversationVoiceController {
         playbackState = .loading(messageID: messageID)
         playbackTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            let audioData: Data
             do {
-                let audioData = try await self.service.synthesize(
+                audioData = try await self.service.synthesize(
                     text: sanitizedText,
                     format: "mp3",
                     referenceID: nil
                 )
-                guard !Task.isCancelled else { return }
+            } catch is CancellationError {
+                self.playbackState = .idle
+                return
+            } catch {
+                self.playbackState = .idle
+                self.voiceError = (error as? EmberAudioError)?.localizedDescription
+                    ?? EmberAudioError.upstreamFailed.localizedDescription
+                return
+            }
+
+            guard !Task.isCancelled else { return }
+            do {
                 try self.player.play(data: audioData)
                 self.playbackState = .playing(messageID: messageID)
             } catch is CancellationError {

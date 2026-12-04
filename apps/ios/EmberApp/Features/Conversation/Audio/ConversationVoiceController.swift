@@ -139,6 +139,15 @@ final class ConversationVoiceController {
 
     private var transcribeTask: Task<Void, Never>?
     private var playbackTask: Task<Void, Never>?
+    private var liveSession: (any LiveAudioTTSSessionProtocol)?
+    private var activeLiveStreamID: String?
+    private var liveSessionReady: Bool = false
+    private var liveSessionFailed: Bool = false
+    private var liveDeltaBuffer = LiveDeltaSpeechBuffer()
+    private var liveQueuedPhrases: [String] = []
+    private var liveHasFlushedFirstPhrase: Bool = false
+    private var liveShouldFinishAfterReady: Bool = false
+    private var liveFinalCacheKey: String?
     private var activePlaybackMessageID: String?
     private var playbackGeneration: Int = 0
     private var audioCache: [String: Data] = [:]
@@ -252,10 +261,218 @@ final class ConversationVoiceController {
     func stopPlayback() {
         playbackGeneration &+= 1
         activePlaybackMessageID = nil
+        activeLiveStreamID = nil
+        liveSessionReady = false
+        liveSessionFailed = false
+        liveShouldFinishAfterReady = false
+        liveHasFlushedFirstPhrase = false
+        liveFinalCacheKey = nil
+        liveQueuedPhrases.removeAll()
+        liveDeltaBuffer.reset()
+        liveSession?.close()
+        liveSession = nil
         playbackTask?.cancel()
         playbackTask = nil
         player.stop()
         playbackState = .idle
+    }
+
+    static let streamingReplyBubbleID = "conversation-streaming-reply"
+
+    /// Starts a live WebSocket TTS session in parallel with LLM text generation when auto-read is armed.
+    func beginLiveReplySpeech(streamID: String) {
+        let shouldSpeak: Bool
+        switch autoReadMode {
+        case .always:
+            shouldSpeak = true
+            pendingAutoSpeakNextReply = false
+        case .voiceInputOnly:
+            shouldSpeak = pendingAutoSpeakNextReply
+            pendingAutoSpeakNextReply = false
+        case .off:
+            shouldSpeak = false
+            pendingAutoSpeakNextReply = false
+        }
+        guard shouldSpeak else { return }
+
+        voiceError = nil
+        stopPlayback()
+
+        let generation = playbackGeneration
+        activeLiveStreamID = streamID
+        activePlaybackMessageID = Self.streamingReplyBubbleID
+        playbackState = .loading(messageID: Self.streamingReplyBubbleID)
+
+        playbackTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let openedSession: (any LiveAudioTTSSessionProtocol)?
+            do {
+                openedSession = try await self.service.openLiveTTSSession(
+                    format: "mp3",
+                    referenceID: nil
+                )
+            } catch is CancellationError {
+                self.finishPlaybackIfCurrent(generation)
+                return
+            } catch {
+                if self.playbackGeneration == generation {
+                    self.liveSessionFailed = true
+                    self.playbackState = .idle
+                }
+                return
+            }
+
+            guard !Task.isCancelled, self.playbackGeneration == generation else {
+                openedSession?.close()
+                return
+            }
+            guard let session = openedSession else {
+                self.liveSessionFailed = true
+                self.playbackState = .idle
+                return
+            }
+
+            self.liveSession = session
+            self.liveSessionReady = true
+            await self.drainQueuedLivePhrases(generation: generation)
+
+            var accumulated = Data()
+            var streamOpened = false
+            do {
+                for try await chunk in session.audioChunks {
+                    guard !Task.isCancelled, self.playbackGeneration == generation else { return }
+                    guard !chunk.isEmpty else { continue }
+                    accumulated.append(chunk)
+
+                    if !streamOpened {
+                        let fileTypeHint = Self.inferStreamFileTypeID(from: chunk)
+                        try self.player.beginStream(fileTypeHint: fileTypeHint)
+                        streamOpened = true
+                    }
+                    try self.player.appendStreamChunk(chunk)
+                }
+            } catch is CancellationError {
+                self.finishPlaybackIfCurrent(generation)
+                return
+            } catch {
+                self.player.stop()
+                self.liveSession?.close()
+                self.liveSession = nil
+                self.liveSessionFailed = true
+                self.finishPlaybackIfCurrent(generation)
+                return
+            }
+
+            guard !Task.isCancelled, self.playbackGeneration == generation else { return }
+            if let cacheKey = self.liveFinalCacheKey, !cacheKey.isEmpty, !accumulated.isEmpty {
+                self.cacheAudio(accumulated, for: cacheKey)
+            }
+
+            if streamOpened {
+                do {
+                    try self.player.finishStream()
+                    if self.playbackGeneration == generation,
+                       let activeID = self.activePlaybackMessageID,
+                       self.playbackState == .loading(messageID: activeID) {
+                        self.playbackState = .playing(messageID: activeID)
+                    }
+                } catch {
+                    self.finishPlaybackIfCurrent(generation)
+                }
+            } else {
+                self.finishPlaybackIfCurrent(generation)
+            }
+        }
+    }
+
+    /// Feeds an incoming LLM text delta into the active live WebSocket TTS session.
+    func appendLiveReplyDelta(_ delta: String, streamID: String) {
+        guard activeLiveStreamID == streamID, !liveSessionFailed, !delta.isEmpty else { return }
+        let phrases = liveDeltaBuffer.append(delta)
+        guard !phrases.isEmpty else { return }
+        liveQueuedPhrases.append(contentsOf: phrases)
+
+        if liveSessionReady {
+            let generation = playbackGeneration
+            Task { @MainActor [weak self] in
+                await self?.drainQueuedLivePhrases(generation: generation)
+            }
+        }
+    }
+
+    /// Completes the live TTS session when the LLM turn commits, seamlessly transferring
+    /// playback ownership to `committedMessageID` (or falling back to HTTP streaming if WS failed).
+    func finishLiveReplySpeech(streamID: String, committedMessageID: String, finalText: String) {
+        guard activeLiveStreamID == streamID else { return }
+        lastAutoSpokenMessageID = committedMessageID
+
+        let sanitizedFinal = Self.sanitizedSpeechText(from: finalText)
+        liveFinalCacheKey = sanitizedFinal
+
+        if liveSessionFailed {
+            activeLiveStreamID = nil
+            if !sanitizedFinal.isEmpty {
+                startPlayback(messageID: committedMessageID, text: finalText)
+            }
+            return
+        }
+
+        // Re-bind the active speaking pill from the streaming bubble ID to the committed message ID.
+        activePlaybackMessageID = committedMessageID
+        switch playbackState {
+        case .loading:
+            playbackState = .loading(messageID: committedMessageID)
+        case .playing:
+            playbackState = .playing(messageID: committedMessageID)
+        case .idle:
+            break
+        }
+
+        if let remainder = liveDeltaBuffer.finish(), !remainder.isEmpty {
+            liveQueuedPhrases.append(remainder)
+        }
+        liveShouldFinishAfterReady = true
+
+        if liveSessionReady {
+            let generation = playbackGeneration
+            Task { @MainActor [weak self] in
+                await self?.drainQueuedLivePhrases(generation: generation)
+            }
+        }
+    }
+
+    /// Cancels an active live TTS session if the SSE turn was interrupted or handed off.
+    func cancelLiveReplySpeech(streamID: String) {
+        guard activeLiveStreamID == streamID else { return }
+        stopPlayback()
+    }
+
+    private func drainQueuedLivePhrases(generation: Int) async {
+        guard playbackGeneration == generation, let session = liveSession else { return }
+
+        while !liveQueuedPhrases.isEmpty {
+            guard playbackGeneration == generation else { return }
+            let phrase = liveQueuedPhrases.removeFirst()
+            do {
+                try await session.sendText(phrase)
+                if !liveHasFlushedFirstPhrase {
+                    liveHasFlushedFirstPhrase = true
+                    try await session.flush()
+                }
+            } catch {
+                liveSessionFailed = true
+                return
+            }
+        }
+
+        if liveShouldFinishAfterReady, playbackGeneration == generation {
+            liveShouldFinishAfterReady = false
+            do {
+                try await session.finish()
+            } catch {
+                liveSessionFailed = true
+            }
+        }
     }
 
     func maybeAutoSpeakLatestReply(messageID: String, text: String) {
@@ -736,5 +953,75 @@ final class ConversationVoiceController {
     private static func needsSpaceSeparator(between lhs: String, and rhs: String) -> Bool {
         guard let last = lhs.last, let first = rhs.first else { return false }
         return last.isASCII && first.isASCII && !last.isWhitespace && !first.isWhitespace
+    }
+}
+
+/// Incrementally buffers and sanitizes streaming LLM text deltas into clean spoken phrases
+/// for real-time WebSocket TTS without speaking raw Markdown or code blocks.
+struct LiveDeltaSpeechBuffer {
+    private var pending = ""
+    private var inFencedCodeBlock = false
+    private var backtickRunCount = 0
+
+    mutating func reset() {
+        pending = ""
+        inFencedCodeBlock = false
+        backtickRunCount = 0
+    }
+
+    mutating func append(_ delta: String) -> [String] {
+        for ch in delta {
+            if ch == "`" {
+                backtickRunCount += 1
+                if backtickRunCount == 3 {
+                    inFencedCodeBlock.toggle()
+                    backtickRunCount = 0
+                }
+                continue
+            } else {
+                backtickRunCount = 0
+            }
+
+            if inFencedCodeBlock {
+                continue
+            }
+            if ch == "*" || ch == "_" || ch == "~" {
+                continue
+            }
+            pending.append(ch)
+        }
+
+        var emitted: [String] = []
+        let flushPunctuation: Set<Character> = ["。", "！", "？", "!", "?", "；", ";", "\n", "，", ","]
+        if let last = pending.last, flushPunctuation.contains(last) || pending.count >= 28 {
+            let cleaned = cleanFragment(pending)
+            if !cleaned.isEmpty {
+                emitted.append(cleaned)
+            }
+            pending = ""
+        }
+        return emitted
+    }
+
+    mutating func finish() -> String? {
+        let cleaned = cleanFragment(pending)
+        pending = ""
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    private func cleanFragment(_ raw: String) -> String {
+        var s = raw
+        s = s.replacingOccurrences(
+            of: #"\[([^\]]+)\]\((https?://[^)\s]+)\)"#,
+            with: "$1",
+            options: .regularExpression
+        )
+        s = s.replacingOccurrences(of: #"https?://\S+"#, with: "", options: .regularExpression)
+        s = s.replacingOccurrences(
+            of: #"(?m)^\s{0,3}(?:#{1,6}\s+|>\s+|[-*•]\s+)"#,
+            with: "",
+            options: .regularExpression
+        )
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

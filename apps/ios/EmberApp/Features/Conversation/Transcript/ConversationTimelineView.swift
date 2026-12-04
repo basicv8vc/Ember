@@ -604,7 +604,6 @@ private struct ConversationMessageBubble: View {
                 // 44pt trailing gutter (6pt gap + 28pt pill + 10pt spacer = 44pt) so the bubble
                 // width never shrinks or reflows when playback starts.
                 let showsSpeakingPill = onToggleSpeak != nil
-                    && !message.isStreaming
                     && voicePlaybackState.activeMessageID == message.id
                 if let onToggleSpeak, showsSpeakingPill {
                     activeSpeakingPill(onToggleSpeak: onToggleSpeak)

@@ -330,4 +330,90 @@ final class ConversationVoiceControllerTests: XCTestCase {
         XCTAssertEqual(replayCallCount, 1)
         controller.stopPlayback()
     }
+
+    private final class StubLiveTTSSession: LiveAudioTTSSessionProtocol, @unchecked Sendable {
+        let audioChunks: AsyncThrowingStream<Data, Error>
+        private let continuation: AsyncThrowingStream<Data, Error>.Continuation
+        private(set) var sentTexts: [String] = []
+        private(set) var flushCount = 0
+        private(set) var finishCount = 0
+        private(set) var closeCount = 0
+
+        init() {
+            var cont: AsyncThrowingStream<Data, Error>.Continuation?
+            self.audioChunks = AsyncThrowingStream { cont = $0 }
+            self.continuation = cont!
+        }
+
+        func sendText(_ text: String) async throws {
+            sentTexts.append(text)
+            continuation.yield(MockAudioService.minimalSilentWav())
+        }
+
+        func flush() async throws {
+            flushCount += 1
+        }
+
+        func finish() async throws {
+            finishCount += 1
+            continuation.finish()
+        }
+
+        func close() {
+            closeCount += 1
+            continuation.finish()
+        }
+    }
+
+    private actor StubLiveAudioService: LiveAudioServiceProtocol {
+        let liveSession: StubLiveTTSSession
+        init(liveSession: StubLiveTTSSession) { self.liveSession = liveSession }
+
+        func transcribe(audioData: Data, contentType: String, filename: String, language: String?) async throws -> AudioTranscriptionResult {
+            AudioTranscriptionResult(text: "ok", language: nil, durationSeconds: 1, simulated: false)
+        }
+
+        func synthesize(text: String, format: String, referenceID: String?) async throws -> Data {
+            MockAudioService.minimalSilentWav()
+        }
+
+        func openLiveTTSSession(format: String, referenceID: String?) async throws -> (any LiveAudioTTSSessionProtocol)? {
+            liveSession
+        }
+    }
+
+    func testLiveReplyDeltasStreamIntoWebSocketTTSAndTransferToCommittedMessageID() async throws {
+        let liveSession = StubLiveTTSSession()
+        let service = StubLiveAudioService(liveSession: liveSession)
+        let player = StubAudioPlayer()
+        let controller = ConversationVoiceController(
+            service: service,
+            recorder: StubAudioRecorder(),
+            player: player,
+            userDefaults: makeIsolatedDefaults()
+        )
+        controller.autoReadMode = .always
+
+        controller.beginLiveReplySpeech(streamID: "turn-1")
+        controller.appendLiveReplyDelta("你好，**Ember**。", streamID: "turn-1")
+        controller.appendLiveReplyDelta("```swift\nlet x = 1\n```接下来继续说。", streamID: "turn-1")
+        try await Task.sleep(for: .milliseconds(60))
+
+        XCTAssertEqual(controller.playbackState, .playing(messageID: ConversationVoiceController.streamingReplyBubbleID))
+        XCTAssertEqual(liveSession.sentTexts, ["你好，Ember。", "接下来继续说。"])
+        XCTAssertEqual(liveSession.flushCount, 1)
+
+        controller.finishLiveReplySpeech(
+            streamID: "turn-1",
+            committedMessageID: "msg-committed-1",
+            finalText: "你好，**Ember**。接下来继续说。"
+        )
+        try await Task.sleep(for: .milliseconds(60))
+
+        XCTAssertEqual(controller.playbackState, .playing(messageID: "msg-committed-1"))
+        XCTAssertEqual(liveSession.finishCount, 1)
+
+        player.onFinished?()
+        XCTAssertEqual(controller.playbackState, .idle)
+    }
 }

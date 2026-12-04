@@ -604,15 +604,25 @@ struct EmberCompanionAvatarView: View {
 struct EmberCompanionSettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Bindable var store: EmberCompanionStore
+    private let audioSettings: FishAudioSettingsStore
     let fallbackName: String
 
     @State private var draftName: String
     @State private var selectedColor: EmberCompanionColorTone
     @State private var selectedCharacter: EmberCompanionCharacter
     @State private var draftFishAudioAPIKey: String
-    @State private var draftFishAudioReferenceID: String
+    @State private var draftSavedVoices: [EmberVoicePreset]
+    @State private var draftSelectedVoiceID: String?
     @State private var draftAutoReadMode: EmberVoiceAutoReadMode
     @State private var isAPIKeyVisible = false
+    @State private var isVoiceEditorPresented = false
+    @State private var editingVoiceID: String?
+    @State private var voiceEditorName = ""
+    @State private var voiceEditorReferenceID = ""
+    @State private var fetchedVoiceMetadata: FishAudioVoiceMetadata?
+    @State private var isFetchingVoiceMetadata = false
+    @State private var voiceMetadataError: String?
+    @State private var voicePreviewPlayer = FishAudioVoicePreviewPlayer()
     @State private var pokeCount = 0
     @FocusState private var isNameFocused: Bool
 
@@ -622,12 +632,14 @@ struct EmberCompanionSettingsSheet: View {
         audioSettings: FishAudioSettingsStore = .shared
     ) {
         self.store = store
+        self.audioSettings = audioSettings
         self.fallbackName = fallbackName
         _draftName = State(initialValue: store.customName)
         _selectedColor = State(initialValue: store.colorTone)
         _selectedCharacter = State(initialValue: store.character)
         _draftFishAudioAPIKey = State(initialValue: audioSettings.apiKey)
-        _draftFishAudioReferenceID = State(initialValue: audioSettings.referenceID)
+        _draftSavedVoices = State(initialValue: audioSettings.savedVoices)
+        _draftSelectedVoiceID = State(initialValue: audioSettings.selectedVoiceID)
         _draftAutoReadMode = State(initialValue: audioSettings.autoReadMode)
     }
 
@@ -847,6 +859,17 @@ struct EmberCompanionSettingsSheet: View {
                     .accessibilityIdentifier("companion-fish-audio-auto-read-mode")
                 }
 
+                Rectangle()
+                    .fill(Color.primary.opacity(0.06))
+                    .frame(height: 1)
+
+                // Voice Library: tactile presets with inline add/edit
+                voiceLibrarySection
+
+                Rectangle()
+                    .fill(Color.primary.opacity(0.06))
+                    .frame(height: 1)
+
                 // API Key pill input
                 VStack(alignment: .leading, spacing: 7) {
                     Text("API Key")
@@ -906,33 +929,6 @@ struct EmberCompanionSettingsSheet: View {
                         in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                     )
                 }
-
-                // Voice Reference ID pill input
-                VStack(alignment: .leading, spacing: 7) {
-                    Text("专属音色 ID（可选）")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.leading, 4)
-
-                    HStack(spacing: 10) {
-                        Image(systemName: "waveform")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 18)
-
-                        TextField("留空使用默认音色", text: $draftFishAudioReferenceID)
-                            .font(.subheadline)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .accessibilityIdentifier("companion-fish-audio-reference-id")
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .background(
-                        EmberDesignTokens.surfaceSubtle.opacity(0.55),
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    )
-                }
             }
             .padding(18)
             .background(
@@ -946,6 +942,705 @@ struct EmberCompanionSettingsSheet: View {
                 .font(.caption)
                 .foregroundStyle(.tertiary)
                 .padding(.horizontal, 28)
+        }
+        .sensoryFeedback(.selection, trigger: draftSelectedVoiceID)
+        .onDisappear {
+            voicePreviewPlayer.stop()
+        }
+        .task {
+            await backfillMissingVoiceMetadata()
+        }
+        .task(id: voiceLookupTaskID) {
+            await fetchMetadataForVoiceEditor()
+        }
+    }
+
+    private var normalizedEditorReferenceID: String {
+        FishAudioVoiceMetadataClient.extractReferenceID(from: voiceEditorReferenceID)
+    }
+
+    private var voiceLookupTaskID: String {
+        guard isVoiceEditorPresented else { return "" }
+        let id = normalizedEditorReferenceID
+        guard id.count >= 8 else { return "" }
+        return "\(id)|\(draftFishAudioAPIKey.trimmingCharacters(in: .whitespacesAndNewlines))"
+    }
+
+    private var voiceLibrarySection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text("音色")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+
+                if !draftSavedVoices.isEmpty {
+                    Text("\(draftSavedVoices.count)")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(
+                            EmberDesignTokens.surfaceSubtle.opacity(0.8),
+                            in: Capsule(style: .continuous)
+                        )
+                }
+
+                Spacer()
+
+                Button {
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                        if isVoiceEditorPresented {
+                            closeVoiceEditor()
+                        } else {
+                            openNewVoiceEditor()
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: isVoiceEditorPresented ? "chevron.up" : "plus")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(isVoiceEditorPresented ? "收起" : "添加音色")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(
+                        EmberDesignTokens.surfaceSubtle.opacity(0.75),
+                        in: Capsule(style: .continuous)
+                    )
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("companion-fish-audio-add-voice")
+            }
+
+            VStack(spacing: 8) {
+                voicePresetRow(
+                    voiceKey: "default",
+                    title: "默认音色",
+                    subtitle: "Fish Audio 默认声音",
+                    coverImageURL: nil,
+                    isMonospacedSubtitle: false,
+                    isSelected: draftSelectedVoiceID == nil,
+                    accessibilityID: "companion-fish-audio-voice-default",
+                    onSelect: {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                            draftSelectedVoiceID = nil
+                        }
+                    },
+                    onPreview: {
+                        voicePreviewPlayer.togglePreview(
+                            voiceKey: "default",
+                            referenceID: nil,
+                            sampleAudioURL: nil,
+                            apiKey: draftFishAudioAPIKey
+                        )
+                    },
+                    trailingMenu: nil
+                )
+
+                ForEach(draftSavedVoices) { voice in
+                    let isSelected = draftSelectedVoiceID == voice.id
+                    voicePresetRow(
+                        voiceKey: voice.id,
+                        title: voice.name,
+                        subtitle: voice.subtitleText,
+                        coverImageURL: voice.coverImageURL,
+                        isMonospacedSubtitle: voice.metadataSummary == nil,
+                        isSelected: isSelected,
+                        accessibilityID: "companion-fish-audio-voice-\(voice.id)",
+                        onSelect: {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                draftSelectedVoiceID = voice.id
+                            }
+                        },
+                        onPreview: {
+                            voicePreviewPlayer.togglePreview(
+                                voiceKey: voice.id,
+                                referenceID: voice.referenceID,
+                                sampleAudioURL: voice.sampleAudioURL,
+                                apiKey: draftFishAudioAPIKey
+                            )
+                        },
+                        trailingMenu: AnyView(
+                            Menu {
+                                Button {
+                                    withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                                        openEditVoiceEditor(for: voice)
+                                    }
+                                } label: {
+                                    Label("编辑", systemImage: "pencil")
+                                }
+
+                                Button {
+                                    Task {
+                                        await refreshMetadata(forVoiceID: voice.id)
+                                    }
+                                } label: {
+                                    Label("刷新音色信息", systemImage: "arrow.clockwise")
+                                }
+
+                                Button {
+                                    UIPasteboard.general.string = voice.referenceID
+                                } label: {
+                                    Label("复制音色 ID", systemImage: "doc.on.doc")
+                                }
+
+                                Divider()
+
+                                Button(role: .destructive) {
+                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                        deleteVoice(voice.id)
+                                    }
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                            } label: {
+                                Image(systemName: "ellipsis")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 28, height: 28)
+                                    .background(
+                                        EmberDesignTokens.surfaceSubtle.opacity(isSelected ? 0.75 : 0.65),
+                                        in: Circle()
+                                    )
+                                    .contentShape(Circle())
+                            }
+                            .accessibilityLabel("更多音色操作")
+                            .accessibilityIdentifier("companion-fish-audio-voice-menu-\(voice.id)")
+                        )
+                    )
+                }
+            }
+
+            if let previewError = voicePreviewPlayer.errorMessage {
+                Text(previewError)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 4)
+            }
+
+            if isVoiceEditorPresented {
+                voiceEditorPanel
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func voiceAvatarBadge(coverImageURL: String?, isSelected: Bool, size: CGFloat = 36) -> some View {
+        let fallback = ZStack {
+            Circle()
+                .fill(
+                    isSelected
+                        ? EmberDesignTokens.chatUserBubble
+                        : EmberDesignTokens.surfaceSubtle.opacity(0.85)
+                )
+
+            Image(systemName: "waveform")
+                .font(.system(size: size * 0.36, weight: .semibold))
+                .foregroundStyle(isSelected ? Color.white : Color.secondary)
+        }
+        .frame(width: size, height: size)
+
+        if let coverImageURL, let url = URL(string: coverImageURL) {
+            AsyncImage(url: url) { phase in
+                switch phase {
+                case .success(let image):
+                    image
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: size, height: size)
+                        .clipShape(Circle())
+                        .overlay {
+                            Circle()
+                                .strokeBorder(
+                                    isSelected ? Color.primary.opacity(0.35) : Color.primary.opacity(0.08),
+                                    lineWidth: 1
+                                )
+                        }
+                default:
+                    fallback
+                }
+            }
+            .frame(width: size, height: size)
+        } else {
+            fallback
+        }
+    }
+
+    @ViewBuilder
+    private func voicePreviewButton(
+        voiceKey: String,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        let isActive = voicePreviewPlayer.activeVoiceKey == voiceKey
+        let isLoading = isActive && voicePreviewPlayer.isLoading
+        let isPlaying = isActive && voicePreviewPlayer.isPlaying
+
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .fill(
+                        isPlaying
+                            ? EmberDesignTokens.chatUserBubble
+                            : EmberDesignTokens.surfaceSubtle.opacity(isSelected ? 0.78 : 0.70)
+                    )
+                    .frame(width: 28, height: 28)
+
+                if isLoading {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Image(systemName: isPlaying ? "stop.fill" : "play.fill")
+                        .font(.system(size: isPlaying ? 9.5 : 10, weight: .semibold))
+                        .foregroundStyle(isPlaying ? Color.white : Color.secondary)
+                        .offset(x: isPlaying ? 0 : 0.8)
+                }
+            }
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isPlaying ? "停止试听" : "试听音色")
+        .accessibilityIdentifier("companion-fish-audio-voice-preview-\(voiceKey)")
+    }
+
+    private func voicePresetRow(
+        voiceKey: String,
+        title: String,
+        subtitle: String,
+        coverImageURL: String?,
+        isMonospacedSubtitle: Bool,
+        isSelected: Bool,
+        accessibilityID: String,
+        onSelect: @escaping () -> Void,
+        onPreview: @escaping () -> Void,
+        trailingMenu: AnyView?
+    ) -> some View {
+        HStack(spacing: 8) {
+            Button(action: onSelect) {
+                HStack(spacing: 12) {
+                    voiceAvatarBadge(coverImageURL: coverImageURL, isSelected: isSelected)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                            .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+
+                        Text(subtitle)
+                            .font(isMonospacedSubtitle ? .caption.monospaced() : .caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(EmberDesignTokens.chatUserBubble)
+                            .transition(.scale.combined(with: .opacity))
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier(accessibilityID)
+
+            voicePreviewButton(voiceKey: voiceKey, isSelected: isSelected, action: onPreview)
+
+            if let trailingMenu {
+                trailingMenu
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            isSelected
+                ? EmberDesignTokens.chatPaper
+                : EmberDesignTokens.surfaceSubtle.opacity(0.50),
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+        .overlay {
+            if isSelected {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.85), lineWidth: 1.5)
+            }
+        }
+        .shadow(
+            color: isSelected ? Color.black.opacity(0.06) : Color.clear,
+            radius: 6,
+            x: 0,
+            y: 2
+        )
+    }
+
+    private var canCommitVoiceEditor: Bool {
+        !normalizedEditorReferenceID.isEmpty
+    }
+
+    private var duplicateVoiceConflictName: String? {
+        let trimmedRef = normalizedEditorReferenceID
+        guard !trimmedRef.isEmpty else { return nil }
+        return draftSavedVoices.first {
+            $0.referenceID == trimmedRef && $0.id != editingVoiceID
+        }?.name
+    }
+
+    private var voiceEditorPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(editingVoiceID == nil ? "添加专属音色" : "编辑专属音色")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 2)
+
+                Spacer()
+
+                if isFetchingVoiceMetadata {
+                    HStack(spacing: 5) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text("识别中…")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            VStack(spacing: 8) {
+                HStack(spacing: 10) {
+                    Image(systemName: "waveform")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18)
+
+                    TextField("粘贴音色 ID 或 fish.audio 链接", text: $voiceEditorReferenceID)
+                        .font(.subheadline)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("companion-fish-audio-reference-id")
+
+                    if !voiceEditorReferenceID.isEmpty {
+                        Button {
+                            voiceEditorReferenceID = ""
+                            fetchedVoiceMetadata = nil
+                            voiceMetadataError = nil
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 15))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("清除音色 ID")
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(
+                    EmberDesignTokens.chatPaper,
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+
+                HStack(spacing: 10) {
+                    Image(systemName: "tag")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18)
+
+                    TextField("音色名称（自动识别或自定义）", text: $voiceEditorName)
+                        .font(.subheadline)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("companion-fish-audio-voice-name")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(
+                    EmberDesignTokens.chatPaper,
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+            }
+
+            if let metadata = fetchedVoiceMetadata,
+               metadata.referenceID == normalizedEditorReferenceID {
+                HStack(spacing: 10) {
+                    voiceAvatarBadge(coverImageURL: metadata.coverImageURL, isSelected: false, size: 32)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(metadata.title.isEmpty ? "已识别 Fish Audio 音色" : metadata.title)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+
+                        if let summary = metadata.summaryLine {
+                            Text(summary)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    voicePreviewButton(
+                        voiceKey: "editor-\(metadata.referenceID)",
+                        isSelected: false,
+                        action: {
+                            voicePreviewPlayer.togglePreview(
+                                voiceKey: "editor-\(metadata.referenceID)",
+                                referenceID: metadata.referenceID,
+                                sampleAudioURL: metadata.sampleAudioURL,
+                                apiKey: draftFishAudioAPIKey
+                            )
+                        }
+                    )
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(
+                    EmberDesignTokens.chatPaper.opacity(0.9),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.98)))
+            } else if let voiceMetadataError {
+                Text("\(voiceMetadataError)，仍可手动命名保存。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 2)
+            }
+
+            if let conflictName = duplicateVoiceConflictName {
+                Text("该 ID 已保存为「\(conflictName)」，保存将直接更新它。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 2)
+            }
+
+            HStack {
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        closeVoiceEditor()
+                    }
+                } label: {
+                    Text("取消")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        commitVoiceEditorIfValid()
+                        closeVoiceEditor()
+                    }
+                } label: {
+                    Text(editingVoiceID == nil ? "添加并选用" : "保存修改")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(
+                            EmberDesignTokens.chatUserBubble,
+                            in: Capsule(style: .continuous)
+                        )
+                        .opacity(canCommitVoiceEditor ? 1.0 : 0.35)
+                }
+                .buttonStyle(.plain)
+                .disabled(!canCommitVoiceEditor)
+                .accessibilityIdentifier("companion-fish-audio-voice-commit")
+            }
+        }
+        .padding(14)
+        .background(
+            EmberDesignTokens.surfaceSubtle.opacity(0.45),
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        }
+    }
+
+    private func openNewVoiceEditor() {
+        editingVoiceID = nil
+        voiceEditorName = ""
+        voiceEditorReferenceID = ""
+        fetchedVoiceMetadata = nil
+        voiceMetadataError = nil
+        isFetchingVoiceMetadata = false
+        isVoiceEditorPresented = true
+    }
+
+    private func openEditVoiceEditor(for voice: EmberVoicePreset) {
+        editingVoiceID = voice.id
+        voiceEditorName = voice.name
+        voiceEditorReferenceID = voice.referenceID
+        fetchedVoiceMetadata = voice.hasMetadata
+            ? FishAudioVoiceMetadata(
+                referenceID: voice.referenceID,
+                title: voice.name,
+                authorName: voice.authorName,
+                coverImageURL: voice.coverImageURL,
+                sampleAudioURL: voice.sampleAudioURL,
+                languages: voice.languages ?? [],
+                description: voice.voiceDescription,
+                tags: voice.tags ?? []
+            )
+            : nil
+        voiceMetadataError = nil
+        isFetchingVoiceMetadata = false
+        isVoiceEditorPresented = true
+    }
+
+    private func closeVoiceEditor() {
+        isVoiceEditorPresented = false
+        editingVoiceID = nil
+        voiceEditorName = ""
+        voiceEditorReferenceID = ""
+        fetchedVoiceMetadata = nil
+        voiceMetadataError = nil
+        isFetchingVoiceMetadata = false
+    }
+
+    @MainActor
+    private func fetchMetadataForVoiceEditor() async {
+        let refID = normalizedEditorReferenceID
+        guard isVoiceEditorPresented, refID.count >= 8 else {
+            isFetchingVoiceMetadata = false
+            voiceMetadataError = nil
+            return
+        }
+
+        if let existing = fetchedVoiceMetadata, existing.referenceID == refID {
+            return
+        }
+
+        try? await Task.sleep(for: .milliseconds(420))
+        guard !Task.isCancelled else { return }
+
+        isFetchingVoiceMetadata = true
+        voiceMetadataError = nil
+
+        do {
+            let metadata = try await FishAudioVoiceMetadataClient.fetchMetadata(
+                referenceID: refID,
+                apiKey: draftFishAudioAPIKey
+            )
+            guard !Task.isCancelled, normalizedEditorReferenceID == refID else { return }
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                fetchedVoiceMetadata = metadata
+                isFetchingVoiceMetadata = false
+                if voiceEditorName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   !metadata.title.isEmpty {
+                    voiceEditorName = metadata.title
+                }
+            }
+        } catch {
+            guard !Task.isCancelled, normalizedEditorReferenceID == refID else { return }
+            isFetchingVoiceMetadata = false
+            fetchedVoiceMetadata = nil
+            voiceMetadataError = (error as? LocalizedError)?.errorDescription ?? "暂无法识别音色信息"
+        }
+    }
+
+    @MainActor
+    private func backfillMissingVoiceMetadata() async {
+        guard hasDraftAPIKey else { return }
+        let missingIDs = draftSavedVoices.filter { !$0.hasMetadata }.map(\.id)
+        for voiceID in missingIDs {
+            guard !Task.isCancelled else { break }
+            await refreshMetadata(forVoiceID: voiceID, overwriteGenericName: true)
+        }
+    }
+
+    @MainActor
+    private func refreshMetadata(forVoiceID voiceID: String, overwriteGenericName: Bool = false) async {
+        guard let index = draftSavedVoices.firstIndex(where: { $0.id == voiceID }) else { return }
+        let referenceID = draftSavedVoices[index].referenceID
+        guard let metadata = try? await FishAudioVoiceMetadataClient.fetchMetadata(
+            referenceID: referenceID,
+            apiKey: draftFishAudioAPIKey
+        ) else {
+            return
+        }
+        guard let latestIndex = draftSavedVoices.firstIndex(where: { $0.id == voiceID }) else { return }
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+            draftSavedVoices[latestIndex] = draftSavedVoices[latestIndex].applying(
+                metadata: metadata,
+                overwriteGenericName: overwriteGenericName
+            )
+        }
+    }
+
+    private func commitVoiceEditorIfValid() {
+        let trimmedRef = normalizedEditorReferenceID
+        guard !trimmedRef.isEmpty else { return }
+
+        let matchingMetadata = (fetchedVoiceMetadata?.referenceID == trimmedRef) ? fetchedVoiceMetadata : nil
+        let trimmedName = voiceEditorName.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if let editingVoiceID,
+           let index = draftSavedVoices.firstIndex(where: { $0.id == editingVoiceID }) {
+            let fallbackName = matchingMetadata?.title.isEmpty == false
+                ? matchingMetadata!.title
+                : draftSavedVoices[index].name
+            let resolvedName = trimmedName.isEmpty ? fallbackName : trimmedName
+
+            if let duplicateIndex = draftSavedVoices.firstIndex(where: {
+                $0.referenceID == trimmedRef && $0.id != editingVoiceID
+            }) {
+                draftSavedVoices[duplicateIndex].name = resolvedName
+                if let matchingMetadata {
+                    draftSavedVoices[duplicateIndex] = draftSavedVoices[duplicateIndex].applying(metadata: matchingMetadata)
+                }
+                let keptID = draftSavedVoices[duplicateIndex].id
+                draftSavedVoices.remove(at: index)
+                if draftSelectedVoiceID == editingVoiceID {
+                    draftSelectedVoiceID = keptID
+                }
+            } else {
+                draftSavedVoices[index].name = resolvedName
+                draftSavedVoices[index].referenceID = trimmedRef
+                if let matchingMetadata {
+                    draftSavedVoices[index] = draftSavedVoices[index].applying(metadata: matchingMetadata)
+                }
+            }
+        } else if let duplicateIndex = draftSavedVoices.firstIndex(where: { $0.referenceID == trimmedRef }) {
+            if !trimmedName.isEmpty {
+                draftSavedVoices[duplicateIndex].name = trimmedName
+            }
+            if let matchingMetadata {
+                draftSavedVoices[duplicateIndex] = draftSavedVoices[duplicateIndex].applying(metadata: matchingMetadata)
+            }
+            draftSelectedVoiceID = draftSavedVoices[duplicateIndex].id
+        } else {
+            let fallbackName = matchingMetadata?.title.isEmpty == false
+                ? matchingMetadata!.title
+                : "专属音色 \(draftSavedVoices.count + 1)"
+            let resolvedName = trimmedName.isEmpty ? fallbackName : trimmedName
+            var preset = EmberVoicePreset(name: resolvedName, referenceID: trimmedRef)
+            if let matchingMetadata {
+                preset = preset.applying(metadata: matchingMetadata)
+            }
+            draftSavedVoices.append(preset)
+            draftSelectedVoiceID = preset.id
+        }
+    }
+
+    private func deleteVoice(_ voiceID: String) {
+        draftSavedVoices.removeAll { $0.id == voiceID }
+        if draftSelectedVoiceID == voiceID {
+            draftSelectedVoiceID = nil
+        }
+        if editingVoiceID == voiceID {
+            closeVoiceEditor()
         }
     }
 
@@ -968,14 +1663,18 @@ struct EmberCompanionSettingsSheet: View {
             Spacer()
 
             Button {
+                if isVoiceEditorPresented {
+                    commitVoiceEditorIfValid()
+                }
                 store.save(
                     name: draftName,
                     colorTone: selectedColor,
                     character: selectedCharacter
                 )
-                FishAudioSettingsStore.shared.save(
+                audioSettings.save(
                     apiKey: draftFishAudioAPIKey,
-                    referenceID: draftFishAudioReferenceID,
+                    savedVoices: draftSavedVoices,
+                    selectedVoiceID: draftSelectedVoiceID,
                     autoReadMode: draftAutoReadMode
                 )
                 dismiss()

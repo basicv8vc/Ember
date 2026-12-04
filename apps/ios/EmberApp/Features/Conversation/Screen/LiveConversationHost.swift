@@ -744,6 +744,7 @@ final class LiveConversationHostModel {
         guard !isSubmitting, !isUploadingAttachment else { return }
         let attachmentIDs = stagedAttachments.map(\.id)
         let trimmedOutgoing = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let switchedVoice = FishAudioSettingsStore.shared.applyVoiceSwitchCommandIfMatched(trimmedOutgoing)
         let sendStart = monotonicNow()
         let startGeneration = sessionGeneration
         isSubmitting = true
@@ -802,7 +803,11 @@ final class LiveConversationHostModel {
             refreshErrorMessage = nil
             command = .acknowledged
             reply = .generating
-            status = isMockMode ? nil : LiveConversationCopy.messageAccepted
+            if let switchedVoice {
+                status = "已切换为「\(switchedVoice.displayName)」"
+            } else {
+                status = isMockMode ? nil : LiveConversationCopy.messageAccepted
+            }
             if let eventStream = sendSession.events {
                 appendAcceptedUserMessageIfNeeded(from: sendSession.receipt)
                 beginStreamingObservation(eventStream, receipt: sendSession.receipt, startedAt: sendStart)

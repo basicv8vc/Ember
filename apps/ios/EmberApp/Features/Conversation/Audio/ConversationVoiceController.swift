@@ -160,6 +160,7 @@ final class AVConversationAudioPlayer: NSObject, ConversationAudioPlaying, AVAud
 @MainActor @Observable
 final class ConversationVoiceController {
     private static let autoSpeakDefaultsKey = "ember.voice.autoSpeakVoiceReplies"
+    private static let autoReadModeDefaultsKey = "ember.voice.autoReadMode"
 
     private let service: any LiveAudioServiceProtocol
     private let recorder: any ConversationAudioRecording
@@ -179,22 +180,32 @@ final class ConversationVoiceController {
     private(set) var voiceError: String?
     private(set) var pendingAutoSpeakNextReply = false
 
-    var autoSpeakVoiceReplies: Bool {
+    var autoReadMode: EmberVoiceAutoReadMode {
         get {
-            if userDefaults.object(forKey: Self.autoSpeakDefaultsKey) == nil {
-                return true
+            if let raw = userDefaults.string(forKey: Self.autoReadModeDefaultsKey),
+               let parsed = EmberVoiceAutoReadMode(rawValue: raw) {
+                return parsed
             }
-            return userDefaults.bool(forKey: Self.autoSpeakDefaultsKey)
+            if userDefaults.object(forKey: Self.autoSpeakDefaultsKey) != nil {
+                return userDefaults.bool(forKey: Self.autoSpeakDefaultsKey) ? .voiceInputOnly : .off
+            }
+            return .voiceInputOnly
         }
         set {
-            userDefaults.set(newValue, forKey: Self.autoSpeakDefaultsKey)
+            userDefaults.set(newValue.rawValue, forKey: Self.autoReadModeDefaultsKey)
+            userDefaults.set(newValue != .off, forKey: Self.autoSpeakDefaultsKey)
             if userDefaults === UserDefaults.standard {
-                FishAudioSettingsStore.shared.setAutoSpeakVoiceReplies(newValue)
+                FishAudioSettingsStore.shared.setAutoReadMode(newValue)
             }
-            if !newValue {
+            if newValue == .off {
                 pendingAutoSpeakNextReply = false
             }
         }
+    }
+
+    var autoSpeakVoiceReplies: Bool {
+        get { autoReadMode != .off }
+        set { autoReadMode = newValue ? .voiceInputOnly : .off }
     }
 
     init(
@@ -263,9 +274,19 @@ final class ConversationVoiceController {
     }
 
     func maybeAutoSpeakLatestReply(messageID: String, text: String) {
-        guard pendingAutoSpeakNextReply else { return }
-        pendingAutoSpeakNextReply = false
-        guard autoSpeakVoiceReplies,
+        let shouldSpeak: Bool
+        switch autoReadMode {
+        case .always:
+            shouldSpeak = true
+            pendingAutoSpeakNextReply = false
+        case .voiceInputOnly:
+            shouldSpeak = pendingAutoSpeakNextReply
+            pendingAutoSpeakNextReply = false
+        case .off:
+            shouldSpeak = false
+            pendingAutoSpeakNextReply = false
+        }
+        guard shouldSpeak,
               messageID != lastAutoSpokenMessageID,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { return }

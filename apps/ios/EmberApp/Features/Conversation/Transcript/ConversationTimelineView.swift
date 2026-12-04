@@ -558,6 +558,18 @@ private struct ConversationMessageBubble: View {
                     )
                     .opacity(message.deliveryNote != nil ? 0.92 : 1.0)
                     .contextMenu {
+                        if let onToggleSpeak, !message.isStreaming {
+                            let isActive = voicePlaybackState.activeMessageID == message.id
+                            Button {
+                                onToggleSpeak(message.id, message.text)
+                            } label: {
+                                Label(
+                                    isActive ? "停止朗读" : "朗读",
+                                    systemImage: isActive ? "stop.circle" : "speaker.wave.2"
+                                )
+                            }
+                        }
+
                         Button {
                             UIPasteboard.general.string = message.text
                         } label: {
@@ -579,9 +591,14 @@ private struct ConversationMessageBubble: View {
                     message.accessibilityIdentifierOverride ?? "conversation-message-ember"
                 )
 
-                if let onToggleSpeak, !message.isStreaming {
-                    speakReplyButton(onToggleSpeak: onToggleSpeak)
+                // Zero permanent chrome beside replies: only show a temporary stop pill while
+                // this specific message is actively loading or speaking.
+                if let onToggleSpeak,
+                   !message.isStreaming,
+                   voicePlaybackState.activeMessageID == message.id {
+                    activeSpeakingPill(onToggleSpeak: onToggleSpeak)
                         .padding(.leading, 6)
+                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
                 }
 
                 Spacer(minLength: 44)
@@ -591,9 +608,8 @@ private struct ConversationMessageBubble: View {
     }
 
     @ViewBuilder
-    private func speakReplyButton(onToggleSpeak: @escaping (String, String) -> Void) -> some View {
+    private func activeSpeakingPill(onToggleSpeak: @escaping (String, String) -> Void) -> some View {
         let isLoading = voicePlaybackState == .loading(messageID: message.id)
-        let isPlaying = voicePlaybackState == .playing(messageID: message.id)
 
         Button {
             onToggleSpeak(message.id, message.text)
@@ -603,16 +619,18 @@ private struct ConversationMessageBubble: View {
                     ProgressView()
                         .controlSize(.mini)
                 } else {
-                    Image(systemName: isPlaying ? "stop.circle.fill" : "speaker.wave.2")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(isPlaying ? Color.accentColor : Color.secondary)
+                    Image(systemName: "waveform")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(EmberDesignTokens.chatUserBubble)
+                        .symbolEffect(.variableColor.iterative, isActive: true)
                 }
             }
             .frame(width: 28, height: 28)
-            .contentShape(Rectangle())
+            .background(EmberDesignTokens.chatUserBubble.opacity(0.10), in: Circle())
+            .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(isPlaying ? "停止朗读" : (isLoading ? "正在生成语音" : "朗读回复"))
+        .accessibilityLabel(isLoading ? "正在生成语音，点击取消" : "正在朗读，点击停止")
         .accessibilityIdentifier("conversation-message-speak-\(message.id)")
     }
 }

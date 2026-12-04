@@ -611,7 +611,7 @@ struct EmberCompanionSettingsSheet: View {
     @State private var selectedCharacter: EmberCompanionCharacter
     @State private var draftFishAudioAPIKey: String
     @State private var draftFishAudioReferenceID: String
-    @State private var draftAutoSpeakVoiceReplies: Bool
+    @State private var draftAutoReadMode: EmberVoiceAutoReadMode
     @State private var isAPIKeyVisible = false
     @State private var pokeCount = 0
     @FocusState private var isNameFocused: Bool
@@ -628,7 +628,7 @@ struct EmberCompanionSettingsSheet: View {
         _selectedCharacter = State(initialValue: store.character)
         _draftFishAudioAPIKey = State(initialValue: audioSettings.apiKey)
         _draftFishAudioReferenceID = State(initialValue: audioSettings.referenceID)
-        _draftAutoSpeakVoiceReplies = State(initialValue: audioSettings.autoSpeakVoiceReplies)
+        _draftAutoReadMode = State(initialValue: audioSettings.autoReadMode)
     }
 
     var body: some View {
@@ -863,21 +863,31 @@ struct EmberCompanionSettingsSheet: View {
                 Divider()
                     .padding(.leading, 16)
 
-                // Auto-speak toggle row
-                Toggle(isOn: $draftAutoSpeakVoiceReplies) {
+                // Auto-read mode picker row
+                HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("语音输入后自动朗读回复")
+                        Text("自动朗读回复")
                             .font(.subheadline)
                             .foregroundStyle(.primary)
-                        Text("也可在每条回复旁手动点击播放")
+                        Text("长按任意回复也可随时朗读")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+
+                    Spacer(minLength: 8)
+
+                    Picker("自动朗读回复", selection: $draftAutoReadMode) {
+                        ForEach(EmberVoiceAutoReadMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .tint(EmberDesignTokens.chatUserBubble)
+                    .accessibilityIdentifier("companion-fish-audio-auto-read-mode")
                 }
-                .tint(EmberDesignTokens.chatUserBubble)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
-                .accessibilityIdentifier("companion-fish-audio-auto-speak")
             }
             .background(
                 EmberDesignTokens.surfaceSubtle.opacity(0.45),
@@ -923,7 +933,7 @@ struct EmberCompanionSettingsSheet: View {
                 FishAudioSettingsStore.shared.save(
                     apiKey: draftFishAudioAPIKey,
                     referenceID: draftFishAudioReferenceID,
-                    autoSpeakVoiceReplies: draftAutoSpeakVoiceReplies
+                    autoReadMode: draftAutoReadMode
                 )
                 dismiss()
             } label: {

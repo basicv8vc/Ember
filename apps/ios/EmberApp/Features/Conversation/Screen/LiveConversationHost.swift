@@ -1507,7 +1507,7 @@ final class LiveConversationHostModel {
 
     private func maybeAutoSpeakLatestEmberMessage() {
         guard let voiceController,
-              voiceController.pendingAutoSpeakNextReply,
+              voiceController.autoReadMode == .always || voiceController.pendingAutoSpeakNextReply,
               let messages = snapshot?.messages
         else { return }
         for message in messages.reversed() {

@@ -2,6 +2,25 @@ import Foundation
 import Observation
 import Security
 
+enum EmberVoiceAutoReadMode: String, CaseIterable, Identifiable, Sendable {
+    case voiceInputOnly
+    case always
+    case off
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .voiceInputOnly:
+            return "仅语音输入后"
+        case .always:
+            return "总是朗读"
+        case .off:
+            return "关闭"
+        }
+    }
+}
+
 @MainActor @Observable
 final class FishAudioSettingsStore {
     static let shared = FishAudioSettingsStore()
@@ -10,12 +29,17 @@ final class FishAudioSettingsStore {
     private nonisolated static let keychainAccount = "fish_audio_api_key"
     private nonisolated static let referenceIDKey = "ember.voice.fishAudioReferenceID"
     private nonisolated static let autoSpeakKey = "ember.voice.autoSpeakVoiceReplies"
+    private nonisolated static let autoReadModeKey = "ember.voice.autoReadMode"
 
     private let userDefaults: UserDefaults
 
     private(set) var apiKey: String
     private(set) var referenceID: String
-    private(set) var autoSpeakVoiceReplies: Bool
+    private(set) var autoReadMode: EmberVoiceAutoReadMode
+
+    var autoSpeakVoiceReplies: Bool {
+        autoReadMode != .off
+    }
 
     var hasAPIKey: Bool {
         !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -25,20 +49,23 @@ final class FishAudioSettingsStore {
         self.userDefaults = userDefaults
         self.apiKey = loadKeychain ? (Self.readKeychainAPIKey() ?? "") : ""
         self.referenceID = userDefaults.string(forKey: Self.referenceIDKey) ?? ""
-        if userDefaults.object(forKey: Self.autoSpeakKey) == nil {
-            self.autoSpeakVoiceReplies = true
+        if let rawMode = userDefaults.string(forKey: Self.autoReadModeKey),
+           let parsed = EmberVoiceAutoReadMode(rawValue: rawMode) {
+            self.autoReadMode = parsed
+        } else if userDefaults.object(forKey: Self.autoSpeakKey) != nil {
+            self.autoReadMode = userDefaults.bool(forKey: Self.autoSpeakKey) ? .voiceInputOnly : .off
         } else {
-            self.autoSpeakVoiceReplies = userDefaults.bool(forKey: Self.autoSpeakKey)
+            self.autoReadMode = .voiceInputOnly
         }
     }
 
-    func save(apiKey: String, referenceID: String, autoSpeakVoiceReplies: Bool) {
+    func save(apiKey: String, referenceID: String, autoReadMode: EmberVoiceAutoReadMode) {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedRef = referenceID.trimmingCharacters(in: .whitespacesAndNewlines)
 
         self.apiKey = trimmedKey
         self.referenceID = trimmedRef
-        self.autoSpeakVoiceReplies = autoSpeakVoiceReplies
+        self.autoReadMode = autoReadMode
 
         if trimmedKey.isEmpty {
             Self.deleteKeychainAPIKey()
@@ -51,12 +78,18 @@ final class FishAudioSettingsStore {
         } else {
             userDefaults.set(trimmedRef, forKey: Self.referenceIDKey)
         }
-        userDefaults.set(autoSpeakVoiceReplies, forKey: Self.autoSpeakKey)
+        userDefaults.set(autoReadMode.rawValue, forKey: Self.autoReadModeKey)
+        userDefaults.set(autoReadMode != .off, forKey: Self.autoSpeakKey)
+    }
+
+    func setAutoReadMode(_ mode: EmberVoiceAutoReadMode) {
+        autoReadMode = mode
+        userDefaults.set(mode.rawValue, forKey: Self.autoReadModeKey)
+        userDefaults.set(mode != .off, forKey: Self.autoSpeakKey)
     }
 
     func setAutoSpeakVoiceReplies(_ enabled: Bool) {
-        autoSpeakVoiceReplies = enabled
-        userDefaults.set(enabled, forKey: Self.autoSpeakKey)
+        setAutoReadMode(enabled ? .voiceInputOnly : .off)
     }
 
     func clearAPIKey() {

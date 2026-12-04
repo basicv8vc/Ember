@@ -4,6 +4,7 @@ import { requestIdOf, type AppBindings, type AppContext } from '../http/app-cont
 import { readBoundedBodyBytes, readJsonBody } from '../http/bounded-body.js';
 import { respondInvalidArgument, toInternalErrorResponse } from '../http/error-mapping.js';
 import {
+  FishAudioClient,
   FishAudioError,
   MAX_AUDIO_SYNTHESIZE_TEXT_CHARS,
   MAX_AUDIO_UPLOAD_BYTES,
@@ -14,14 +15,36 @@ import {
 export const V2_AUDIO_MOUNT_PATH = '/v2';
 export const AUDIO_TRANSCRIBE_PATH = '/audio/transcribe';
 export const AUDIO_SYNTHESIZE_PATH = '/audio/synthesize';
+export const FISH_AUDIO_BYOK_HEADER = 'x-fish-audio-key';
 
 const MAX_SYNTHESIZE_REQUEST_BYTES = 16 * 1024;
+const MAX_BYOK_API_KEY_LENGTH = 256;
 const ALLOWED_FORMATS: ReadonlySet<string> = new Set(['mp3', 'wav', 'opus']);
 const ALLOWED_RAW_AUDIO_PREFIX = 'audio/';
 
 export interface AudioRouteDependencies {
   readonly authMiddleware: MiddlewareHandler<AppBindings>;
   readonly gateway: V2AudioGateway | null;
+  readonly byokGatewayFactory?: (apiKey: string) => V2AudioGateway;
+}
+
+function parseByokApiKey(rawHeader: string | undefined): string | null {
+  if (rawHeader === undefined) return null;
+  const trimmed = rawHeader.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_BYOK_API_KEY_LENGTH) return null;
+  // Reject control characters / CR / LF to prevent header injection.
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  return trimmed;
+}
+
+function resolveRequestGateway(c: AppContext, deps: AudioRouteDependencies): V2AudioGateway | null {
+  const byokKey = parseByokApiKey(c.req.header(FISH_AUDIO_BYOK_HEADER));
+  if (byokKey !== null) {
+    return deps.byokGatewayFactory
+      ? deps.byokGatewayFactory(byokKey)
+      : new FishAudioClient({ apiKey: byokKey });
+  }
+  return deps.gateway;
 }
 
 function respondAudioError(
@@ -134,7 +157,8 @@ export function createAudioRoutes(deps: AudioRouteDependencies): Hono<AppBinding
   const routes = new Hono<AppBindings>();
 
   routes.post(AUDIO_TRANSCRIBE_PATH, deps.authMiddleware, async (c) => {
-    if (deps.gateway === null) {
+    const gateway = resolveRequestGateway(c, deps);
+    if (gateway === null) {
       return respondAudioError(c, 503, 'AUDIO_UNAVAILABLE', 'Audio service is not configured');
     }
 
@@ -190,7 +214,7 @@ export function createAudioRoutes(deps: AudioRouteDependencies): Hono<AppBinding
     }
 
     try {
-      const result = await deps.gateway.transcribe(
+      const result = await gateway.transcribe(
         {
           audio,
           contentType,
@@ -221,7 +245,8 @@ export function createAudioRoutes(deps: AudioRouteDependencies): Hono<AppBinding
   });
 
   routes.post(AUDIO_SYNTHESIZE_PATH, deps.authMiddleware, async (c) => {
-    if (deps.gateway === null) {
+    const gateway = resolveRequestGateway(c, deps);
+    if (gateway === null) {
       return respondAudioError(c, 503, 'AUDIO_UNAVAILABLE', 'Audio service is not configured');
     }
 
@@ -271,7 +296,7 @@ export function createAudioRoutes(deps: AudioRouteDependencies): Hono<AppBinding
     }
 
     try {
-      const result = await deps.gateway.synthesize(
+      const result = await gateway.synthesize(
         {
           text,
           format,

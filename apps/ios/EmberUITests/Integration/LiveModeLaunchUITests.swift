@@ -27,11 +27,11 @@ final class LiveModeLaunchUITests: XCTestCase {
         let signIn = app.descendants(matching: .any)
             .matching(identifier: "live-conversation-sign-in").firstMatch
         if !signIn.waitForExistence(timeout: 3) {
-            let menuButton = app.buttons["live-conversation-menu"]
-            if menuButton.waitForExistence(timeout: 3) && menuButton.isEnabled {
-                menuButton.tap()
+            let sidebarButton = app.buttons["conversation-open-sidebar"]
+            if sidebarButton.waitForExistence(timeout: 3) && sidebarButton.isEnabled {
+                sidebarButton.tap()
             }
-            let signOutButton = app.buttons["live-conversation-sign-out"]
+            let signOutButton = app.buttons["ember-sidebar-sign-out"]
             if signOutButton.waitForExistence(timeout: 3) && signOutButton.isEnabled {
                 signOutButton.tap()
                 let confirmSignOut = app.alerts.buttons.element(boundBy: 1)

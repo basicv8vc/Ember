@@ -18,19 +18,15 @@ final class EmberSidebarUITests: XCTestCase {
         composer.typeText("Keep this draft while browsing")
         XCTAssertEqual(composer.value(forKey: "hasKeyboardFocus") as? Bool, true)
 
-        // P1: Focusable >= 44pt assistive/menu path on Chat opens Sidebar without top-left button
-        let chatMenu = app.buttons["live-conversation-menu"]
-        XCTAssertTrue(chatMenu.waitForExistence(timeout: 5))
-        XCTAssertTrue(chatMenu.isHittable)
-        XCTAssertGreaterThanOrEqual(chatMenu.frame.width, 44)
-        XCTAssertGreaterThanOrEqual(chatMenu.frame.height, 44)
-        XCTAssertFalse(chatMenu.label.isEmpty)
-        chatMenu.tap()
-
-        let menuOpenSidebar = app.buttons["live-conversation-open-sidebar"]
-        XCTAssertTrue(menuOpenSidebar.waitForExistence(timeout: 5))
-        XCTAssertTrue(menuOpenSidebar.isHittable)
-        menuOpenSidebar.tap()
+        // Top-right redundant menu is removed; top-left >= 44pt button opens Sidebar directly
+        XCTAssertFalse(app.buttons["live-conversation-menu"].exists)
+        let sidebarButton = app.buttons["conversation-open-sidebar"]
+        XCTAssertTrue(sidebarButton.waitForExistence(timeout: 5))
+        XCTAssertTrue(sidebarButton.isHittable)
+        XCTAssertGreaterThanOrEqual(sidebarButton.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(sidebarButton.frame.height, 44)
+        XCTAssertFalse(sidebarButton.label.isEmpty)
+        sidebarButton.tap()
 
         let chatItem = app.buttons["ember-sidebar-chat"]
         XCTAssertTrue(chatItem.waitForExistence(timeout: 5))
@@ -209,10 +205,10 @@ final class EmberSidebarUITests: XCTestCase {
         XCTAssertTrue(app.otherElements["conversation-home"].exists)
 
         // P2: Smoke check horizontal ScrollView & modal isolation in Schedules sheet
-        let menuButton = app.buttons["live-conversation-menu"]
-        XCTAssertTrue(menuButton.waitForExistence(timeout: 5))
-        menuButton.tap()
-        let openSchedules = app.buttons["live-conversation-open-schedules"]
+        let sidebarButton = app.buttons["conversation-open-sidebar"]
+        XCTAssertTrue(sidebarButton.waitForExistence(timeout: 5))
+        sidebarButton.tap()
+        let openSchedules = app.buttons["ember-sidebar-schedules"]
         XCTAssertTrue(openSchedules.waitForExistence(timeout: 5))
         openSchedules.tap()
 

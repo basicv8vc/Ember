@@ -709,7 +709,7 @@ final class LiveV2StreamingConversationTests: XCTestCase {
         XCTAssertEqual(pending409.text, "Unsent draft while on Tasks")
 
         // When Chat view mounts late, initial restoration populates empty draft and consumes the token once.
-        let restored = LiveChatDraftHost<EmptyView, EmptyView>.applyPendingRejectedDraft(
+        let restored = LiveChatDraftHost<EmptyView>.applyPendingRejectedDraft(
             currentDraft: "",
             pending: pending409
         )
@@ -723,7 +723,7 @@ final class LiveV2StreamingConversationTests: XCTestCase {
         rejectionStatus.set(403)
         await model.send("Second rejected draft")
         let pendingRejected = try XCTUnwrap(model.pendingRejectedDraftRestoration)
-        let preservedUserEdit = LiveChatDraftHost<EmptyView, EmptyView>.applyPendingRejectedDraft(
+        let preservedUserEdit = LiveChatDraftHost<EmptyView>.applyPendingRejectedDraft(
             currentDraft: "User typed something newer",
             pending: pendingRejected
         )

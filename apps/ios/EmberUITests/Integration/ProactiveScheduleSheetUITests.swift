@@ -8,11 +8,11 @@ final class ProactiveScheduleSheetUITests: XCTestCase {
 
         XCTAssertTrue(app.otherElements["conversation-home"].waitForExistence(timeout: 12))
 
-        let menuButton = app.buttons["live-conversation-menu"]
-        XCTAssertTrue(menuButton.waitForExistence(timeout: 10))
-        menuButton.tap()
+        let sidebarButton = app.buttons["conversation-open-sidebar"]
+        XCTAssertTrue(sidebarButton.waitForExistence(timeout: 10))
+        sidebarButton.tap()
 
-        let openSchedulesButton = app.buttons["live-conversation-open-schedules"]
+        let openSchedulesButton = app.buttons["ember-sidebar-schedules"]
         XCTAssertTrue(openSchedulesButton.waitForExistence(timeout: 10))
         openSchedulesButton.tap()
 

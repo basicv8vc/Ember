@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct ConversationScreen<HeaderMenu: View, TopNotices: View>: View {
+struct ConversationScreen<TopNotices: View>: View {
     let state: ConversationScreenState
     @Binding var draft: String
     let actions: ConversationScreenActions
@@ -13,7 +13,6 @@ struct ConversationScreen<HeaderMenu: View, TopNotices: View>: View {
     var workSummary: ConversationWorkSummary? = nil
     var onOpenTasks: (() -> Void)? = nil
     var onOpenSidebar: (() -> Void)? = nil
-    private let headerMenu: HeaderMenu
     private let topNotices: TopNotices
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -36,7 +35,6 @@ struct ConversationScreen<HeaderMenu: View, TopNotices: View>: View {
         workSummary: ConversationWorkSummary? = nil,
         onOpenTasks: (() -> Void)? = nil,
         onOpenSidebar: (() -> Void)? = nil,
-        @ViewBuilder headerMenu: () -> HeaderMenu,
         @ViewBuilder topNotices: () -> TopNotices
     ) {
         self.state = state
@@ -51,7 +49,6 @@ struct ConversationScreen<HeaderMenu: View, TopNotices: View>: View {
         self.workSummary = workSummary
         self.onOpenTasks = onOpenTasks
         self.onOpenSidebar = onOpenSidebar
-        self.headerMenu = headerMenu()
         self.topNotices = topNotices()
     }
 
@@ -205,8 +202,6 @@ struct ConversationScreen<HeaderMenu: View, TopNotices: View>: View {
                 }
 
                 Spacer()
-
-                headerMenu
             }
             .padding(.top, 4)
 
@@ -284,7 +279,7 @@ struct ConversationScreen<HeaderMenu: View, TopNotices: View>: View {
     }
 }
 
-extension ConversationScreen where HeaderMenu == EmptyView, TopNotices == EmptyView {
+extension ConversationScreen where TopNotices == EmptyView {
     init(
         state: ConversationScreenState,
         draft: Binding<String>,
@@ -306,7 +301,6 @@ extension ConversationScreen where HeaderMenu == EmptyView, TopNotices == EmptyV
             replyStopText: replyStopText,
             emberMessageAuthorText: emberMessageAuthorText,
             onRefresh: onRefresh,
-            headerMenu: { EmptyView() },
             topNotices: { EmptyView() }
         )
     }

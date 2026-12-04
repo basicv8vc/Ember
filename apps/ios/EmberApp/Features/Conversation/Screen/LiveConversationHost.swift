@@ -2606,9 +2606,6 @@ private struct LiveChatTabView: View {
                 onRefresh: {
                     await model.refreshConversationAndTasks()
                 },
-                headerMenu: {
-                    chatHeaderMenu
-                },
                 topNotices: {
                     chatTopNotices
                 }
@@ -2670,115 +2667,6 @@ private struct LiveChatTabView: View {
                     .toolbar(.hidden, for: .tabBar)
             }
         }
-    }
-
-    private var chatHeaderMenu: some View {
-        Menu {
-            Button {
-                Task { @MainActor in
-                    await Task.yield()
-                    presentation.isShowingSidebar = true
-                }
-            } label: {
-                Label {
-                    Text(String(localized: "sidebar.open", table: "Conversation"))
-                } icon: {
-                    Image(systemName: "sidebar.leading")
-                }
-            }
-            .accessibilityIdentifier("live-conversation-open-sidebar")
-
-            Divider()
-
-            if model.scheduleStore.hasRepository {
-                Button {
-                    presentation.isShowingSchedulesSheet = true
-                } label: {
-                    Label {
-                        Text(schedulesMenuTitle)
-                    } icon: {
-                        Image(systemName: "calendar.badge.clock")
-                    }
-                }
-                .disabled(model.isSigningOut || model.isLoading)
-                .accessibilityIdentifier("live-conversation-open-schedules")
-            }
-
-            if model.memoryStore.hasRepository {
-                Button {
-                    presentation.isShowingMemorySheet = true
-                } label: {
-                    Label {
-                        Text(memoryMenuTitle)
-                    } icon: {
-                        Image(systemName: "brain.head.profile")
-                    }
-                }
-                .disabled(model.isSigningOut || model.isLoading)
-                .accessibilityIdentifier("live-conversation-open-memory")
-            }
-
-            if let voiceController = model.voiceController {
-                Button {
-                    model.toggleAutoSpeakVoiceReplies()
-                } label: {
-                    Label {
-                        Text(voiceController.autoSpeakVoiceReplies ? "自动朗读语音回复：开" : "自动朗读语音回复：关")
-                    } icon: {
-                        Image(systemName: voiceController.autoSpeakVoiceReplies ? "speaker.wave.2.fill" : "speaker.slash")
-                    }
-                }
-                .accessibilityIdentifier("live-conversation-toggle-auto-speak")
-            }
-
-            Divider()
-
-            Label {
-                Text(environmentMenuDescription)
-            } icon: {
-                Image(systemName: model.isMockMode ? "testtube.2" : "cloud")
-            }
-
-            if !model.isMockMode {
-                Divider()
-
-                Button(role: .destructive) {
-                    presentation.isConfirmingSignOut = true
-                } label: {
-                    Label {
-                        Text("conversation.live.sign_out", tableName: "Conversation")
-                    } icon: {
-                        Image(systemName: "rectangle.portrait.and.arrow.right")
-                    }
-                }
-                .disabled(model.isSigningOut || model.isSubmitting || model.isLoading)
-                .accessibilityIdentifier("live-conversation-sign-out")
-            }
-        } label: {
-            ZStack(alignment: .topTrailing) {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 44, height: 44)
-                    .emberDotGlassCircle(interactive: true)
-
-                if model.scheduleStore.hasInFlightRun {
-                    Circle()
-                        .fill(EmberDesignTokens.chatUserBubble)
-                        .frame(width: 8, height: 8)
-                        .offset(x: -3, y: 3)
-                        .accessibilityHidden(true)
-                }
-            }
-            .contentShape(Circle())
-        }
-        .accessibilityLabel(Text("conversation.header.menu.label", tableName: "Conversation"))
-        .accessibilityValue(
-            model.scheduleStore.hasInFlightRun
-                ? Text("conversation.header.menu.schedule_running", tableName: "Conversation")
-                : Text(verbatim: "")
-        )
-        .accessibilityIdentifier("live-conversation-menu")
     }
 
     @ViewBuilder
@@ -2897,65 +2785,6 @@ private struct LiveChatTabView: View {
         .controlSize(.small)
         .accessibilityIdentifier("live-conversation-resume-polling")
     }
-
-    private var schedulesMenuTitle: String {
-        let base = String(localized: "schedules.nav_title", table: "Conversation")
-        if model.scheduleStore.isEndpointUnavailable {
-            return String(
-                format: String(localized: "conversation.menu.unavailable_format", table: "Conversation"),
-                base
-            )
-        }
-        if model.scheduleStore.activeCount > 0 {
-            return "\(base) (\(model.scheduleStore.activeCount))"
-        }
-        return base
-    }
-
-    private var memoryMenuTitle: String {
-        let base = String(localized: "memory.nav_title", table: "Conversation")
-        if model.memoryStore.isEndpointUnavailable {
-            return String(
-                format: String(localized: "conversation.menu.unavailable_format", table: "Conversation"),
-                base
-            )
-        }
-        if !model.memoryStore.items.isEmpty {
-            return "\(base) (\(model.memoryStore.items.count))"
-        }
-        return base
-    }
-
-    private var environmentMenuDescription: String {
-        if model.isMockMode {
-            return String(localized: "conversation.menu.env.mock", table: "Conversation")
-        }
-        switch (model.memoryStore.isEndpointUnavailable, model.scheduleStore.isEndpointUnavailable) {
-        case (true, true):
-            return String(
-                format: String(localized: "conversation.menu.env.core_only_format", table: "Conversation"),
-                model.environmentBadge
-            )
-        case (true, false):
-            return String(
-                format: String(localized: "conversation.menu.env.memory_unavailable_format", table: "Conversation"),
-                model.environmentBadge
-            )
-        case (false, true):
-            return String(
-                format: String(localized: "conversation.menu.env.schedules_unavailable_format", table: "Conversation"),
-                model.environmentBadge
-            )
-        case (false, false):
-            if model.supportsMemoryCapability && model.supportsScheduleCapability {
-                return String(
-                    format: String(localized: "conversation.menu.env.full_format", table: "Conversation"),
-                    model.environmentBadge
-                )
-            }
-            return model.environmentBadge
-        }
-    }
 }
 
 private struct LiveTasksTabView: View {
@@ -2996,7 +2825,7 @@ private struct LiveTasksTabView: View {
     }
 }
 
-struct LiveChatDraftHost<HeaderMenu: View, TopNotices: View>: View {
+struct LiveChatDraftHost<TopNotices: View>: View {
     let state: ConversationScreenState
     let pendingRejectedDraft: PendingRejectedDraft?
     let requiresSignIn: Bool
@@ -3018,7 +2847,6 @@ struct LiveChatDraftHost<HeaderMenu: View, TopNotices: View>: View {
     let onDismissVoiceError: (() -> Void)?
     let onToggleSpeakMessage: ((String, String) -> Void)?
     let onRefresh: () async -> Void
-    let headerMenu: HeaderMenu
     let topNotices: TopNotices
 
     @State private var draft = ""
@@ -3045,7 +2873,6 @@ struct LiveChatDraftHost<HeaderMenu: View, TopNotices: View>: View {
         onDismissVoiceError: (() -> Void)? = nil,
         onToggleSpeakMessage: ((String, String) -> Void)? = nil,
         onRefresh: @escaping () async -> Void,
-        @ViewBuilder headerMenu: () -> HeaderMenu,
         @ViewBuilder topNotices: () -> TopNotices
     ) {
         self.state = state
@@ -3069,7 +2896,6 @@ struct LiveChatDraftHost<HeaderMenu: View, TopNotices: View>: View {
         self.onDismissVoiceError = onDismissVoiceError
         self.onToggleSpeakMessage = onToggleSpeakMessage
         self.onRefresh = onRefresh
-        self.headerMenu = headerMenu()
         self.topNotices = topNotices()
     }
 
@@ -3118,7 +2944,6 @@ struct LiveChatDraftHost<HeaderMenu: View, TopNotices: View>: View {
             workSummary: workSummary,
             onOpenTasks: onOpenTasks,
             onOpenSidebar: onOpenSidebar,
-            headerMenu: { headerMenu },
             topNotices: { topNotices }
         )
         .onChange(of: pendingRejectedDraft, initial: true) { _, pending in

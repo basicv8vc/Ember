@@ -12,7 +12,7 @@ export class FishAudioError extends Error {
 }
 
 export const FISH_AUDIO_DEFAULT_BASE_URL = 'https://api.fish.audio';
-export const FISH_AUDIO_DEFAULT_TTS_MODEL = 's3-pro';
+export const FISH_AUDIO_DEFAULT_TTS_MODEL = 's3-pro-free';
 export const FISH_AUDIO_DEFAULT_ASR_MODEL = 'transcribe-1-pro';
 export const MAX_AUDIO_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MiB
 export const MAX_AUDIO_SYNTHESIZE_TEXT_CHARS = 4096;

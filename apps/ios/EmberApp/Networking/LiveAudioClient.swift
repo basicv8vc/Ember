@@ -82,7 +82,7 @@ private struct AudioSynthesizeRequestDTO: Encodable {
 
 struct LiveAudioClient: LiveAudioServiceProtocol {
     private static let directBaseURL = URL(string: "https://api.fish.audio")!
-    private static let defaultTTSModel = "s3-pro"
+    private static let defaultTTSModel = "s3-pro-free"
     private static let defaultASRModel = "transcribe-1-pro"
 
     private let auth: LiveAuthSessionCoordinator

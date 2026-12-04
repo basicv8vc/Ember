@@ -43,9 +43,9 @@ final class EmberGyroHeadTracker: @unchecked Sendable {
             MainActor.assumeIsolated {
                 // Use real-time gravity vector (x = left/right tilt, y+0.70 = forward/back tilt around natural holding angle)
                 // Zero baseline drift and immediate, expressive response when tilting the iPhone.
-                let targetYaw = max(-1.0, min(1.0, gravity.x * 2.4))
-                let targetPitch = max(-1.0, min(1.0, (gravity.y + 0.68) * 2.2))
-                let alpha = 0.22
+                let targetYaw = max(-1.0, min(1.0, gravity.x * 3.2))
+                let targetPitch = max(-1.0, min(1.0, (gravity.y + 0.68) * 2.8))
+                let alpha = 0.26
                 self.lock.withLock { state in
                     state.yaw += (targetYaw - state.yaw) * alpha
                     state.pitch += (targetPitch - state.pitch) * alpha
@@ -307,17 +307,17 @@ struct EmberCompanionAvatarView: View {
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
                     guard interactiveRubbing else { return }
-                    let maxTravel = size * 0.36
-                    let dx = max(-maxTravel, min(maxTravel, value.translation.width * 0.62))
-                    let dy = max(-maxTravel, min(maxTravel, value.translation.height * 0.62))
-                    withAnimation(.interactiveSpring(response: 0.14, dampingFraction: 0.66)) {
+                    let maxTravel = size * 0.52
+                    let dx = max(-maxTravel, min(maxTravel, value.translation.width * 0.85))
+                    let dy = max(-maxTravel, min(maxTravel, value.translation.height * 0.85))
+                    withAnimation(.interactiveSpring(response: 0.13, dampingFraction: 0.62)) {
                         isRubbing = true
                         rubOffset = CGSize(width: dx, height: dy)
                     }
                 }
                 .onEnded { _ in
                     guard interactiveRubbing else { return }
-                    withAnimation(.spring(response: 0.44, dampingFraction: 0.38)) {
+                    withAnimation(.spring(response: 0.48, dampingFraction: 0.28)) {
                         isRubbing = false
                         rubOffset = .zero
                     }
@@ -383,31 +383,31 @@ struct EmberCompanionAvatarView: View {
     }
 
     private func animatedCharacter(time t: TimeInterval) -> some View {
-        let breathWave = shouldAnimate ? sin(t * (isThinking ? 5.2 : 2.1)) : 0
-        let swayWave = shouldAnimate ? sin(t * (isThinking ? 3.8 : 1.35)) : 0
+        let breathWave = shouldAnimate ? sin(t * (isThinking ? 5.6 : 2.3)) : 0
+        let swayWave = shouldAnimate ? sin(t * (isThinking ? 4.0 : 1.45)) : 0
         let hopOffset: CGFloat = shouldAnimate
-            ? (isThinking ? -abs(sin(t * 4.4)) * size * 0.085 : sin(t * 2.1 - 0.6) * size * 0.028)
+            ? (isThinking ? -abs(sin(t * 4.6)) * size * 0.16 : sin(t * 2.3 - 0.6) * size * 0.062)
             : 0
 
         let gyro = shouldAnimate ? EmberGyroHeadTracker.shared.currentAttitude() : (yaw: 0.0, pitch: 0.0)
-        let normRubX = size > 0 ? Double(rubOffset.width / (size * 0.36)) : 0
-        let normRubY = size > 0 ? Double(rubOffset.height / (size * 0.36)) : 0
+        let normRubX = size > 0 ? Double(rubOffset.width / (size * 0.52)) : 0
+        let normRubY = size > 0 ? Double(rubOffset.height / (size * 0.52)) : 0
         let rubMag = min(1.0, hypot(normRubX, normRubY))
 
         let squishX: CGFloat = isSquished
-            ? 1.18
-            : (1.0 + CGFloat(breathWave) * (isThinking ? 0.055 : 0.032) + CGFloat(abs(normRubX) * 0.24 - normRubY * 0.14))
+            ? 1.24
+            : (1.0 + CGFloat(breathWave) * (isThinking ? 0.105 : 0.065) + CGFloat(abs(normRubX) * 0.34 - normRubY * 0.20))
         let squishY: CGFloat = isSquished
-            ? 0.82
-            : (1.0 - CGFloat(breathWave) * (isThinking ? 0.055 : 0.032) + CGFloat(normRubY * 0.16 - abs(normRubX) * 0.14))
-        let typingTilt: Double = isUserTyping ? (typingProgress - 0.5) * 8.0 : 0
-        let typingPitch: Double = isUserTyping ? -14.0 : 0
-        let tiltDegrees: Double = swayWave * (isThinking ? 7.0 : 3.2) + typingTilt + normRubX * 18.0 + gyro.yaw * 7.0
-        let yawDegrees: Double = gyro.yaw * 26.0 + normRubX * 26.0
-        let pitchDegrees: Double = gyro.pitch * 20.0 + typingPitch - normRubY * 22.0
+            ? 0.76
+            : (1.0 - CGFloat(breathWave) * (isThinking ? 0.105 : 0.065) + CGFloat(normRubY * 0.24 - abs(normRubX) * 0.20))
+        let typingTilt: Double = isUserTyping ? (typingProgress - 0.5) * 14.0 : 0
+        let typingPitch: Double = isUserTyping ? -22.0 : 0
+        let tiltDegrees: Double = swayWave * (isThinking ? 13.0 : 7.5) + typingTilt + normRubX * 26.0 + gyro.yaw * 14.0
+        let yawDegrees: Double = gyro.yaw * 38.0 + normRubX * 38.0
+        let pitchDegrees: Double = gyro.pitch * 30.0 + typingPitch - normRubY * 32.0
         let auraOpacity: Double = isThinking
-            ? (0.34 + 0.18 * (breathWave * 0.5 + 0.5))
-            : (colorTone == .original ? (rubMag * 0.22) : (0.16 + rubMag * 0.18))
+            ? (0.38 + 0.22 * (breathWave * 0.5 + 0.5))
+            : (colorTone == .original ? (rubMag * 0.28) : (0.18 + rubMag * 0.24))
 
         return ZStack {
             if auraOpacity > 0.01 {
@@ -420,9 +420,9 @@ struct EmberCompanionAvatarView: View {
             characterContent(time: t, gyro: gyro, normRubX: normRubX, normRubY: normRubY)
                 .scaleEffect(x: squishX, y: squishY, anchor: .bottom)
                 .rotationEffect(.degrees(tiltDegrees))
-                .rotation3DEffect(.degrees(yawDegrees), axis: (x: 0, y: 1, z: 0), perspective: 0.55)
-                .rotation3DEffect(.degrees(pitchDegrees), axis: (x: 1, y: 0, z: 0), perspective: 0.55)
-                .offset(x: rubOffset.width * 0.55, y: hopOffset + rubOffset.height * 0.55)
+                .rotation3DEffect(.degrees(yawDegrees), axis: (x: 0, y: 1, z: 0), perspective: 0.62)
+                .rotation3DEffect(.degrees(pitchDegrees), axis: (x: 1, y: 0, z: 0), perspective: 0.62)
+                .offset(x: rubOffset.width * 0.72, y: hopOffset + rubOffset.height * 0.72)
         }
     }
 
@@ -495,24 +495,24 @@ struct EmberCompanionAvatarView: View {
         let eyeH = layout.height * bodySize
 
         // Expressive parallax depth shift from gyroscope + finger rubbing
-        let parallaxX = CGFloat(gyro.yaw * 0.060 + normRubX * 0.068) * bodySize
-        let parallaxY = CGFloat(-gyro.pitch * 0.048 + normRubY * 0.056) * bodySize
+        let parallaxX = CGFloat(gyro.yaw * 0.095 + normRubX * 0.095) * bodySize
+        let parallaxY = CGFloat(-gyro.pitch * 0.078 + normRubY * 0.080) * bodySize
 
         // Gaze vector:
         // - User typing: clearly peeks down toward composer and tracks across as text grows
         // - Thinking: glances upward and drifts left/right
-        // - Idle: subtle living micro-saccade drift
+        // - Idle: expressive living eye drift
         let gazeX: CGFloat
         let gazeY: CGFloat
         if isUserTyping {
-            gazeX = CGFloat((typingProgress - 0.5) * 0.072) * bodySize + parallaxX
-            gazeY = 0.056 * bodySize + parallaxY
+            gazeX = CGFloat((typingProgress - 0.5) * 0.11) * bodySize + parallaxX
+            gazeY = 0.082 * bodySize + parallaxY
         } else if isThinking && shouldAnimate {
-            gazeX = CGFloat(sin(t * 1.9) * 0.044) * bodySize + parallaxX
-            gazeY = -0.044 * bodySize + parallaxY
+            gazeX = CGFloat(sin(t * 2.1) * 0.075) * bodySize + parallaxX
+            gazeY = -0.068 * bodySize + parallaxY
         } else if shouldAnimate {
-            gazeX = CGFloat(sin(t * 0.65) * 0.016) * bodySize + parallaxX
-            gazeY = CGFloat(cos(t * 0.52) * 0.010) * bodySize + parallaxY
+            gazeX = CGFloat(sin(t * 0.72) * 0.030) * bodySize + parallaxX
+            gazeY = CGFloat(cos(t * 0.58) * 0.018) * bodySize + parallaxY
         } else {
             gazeX = 0
             gazeY = 0

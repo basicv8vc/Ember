@@ -657,10 +657,6 @@ struct EmberCompanionSettingsSheet: View {
                         }
                         .padding(.horizontal, 24)
                         .accessibilityIdentifier("companion-name-field")
-
-                        Text("可直接搓揉 · 倾斜手机转头")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
                     }
 
                     // 颜色 (Donut swatches)

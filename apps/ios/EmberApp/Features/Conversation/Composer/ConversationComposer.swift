@@ -84,6 +84,8 @@ struct ConversationComposer: View {
     var onRemoveAttachment: ((UUID) -> Void)? = nil
     var onStopGenerating: (() -> Void)? = nil
     var voiceRecordingState: ConversationVoiceRecordingState = .idle
+    var voiceRecordingDuration: TimeInterval = 0
+    var voiceRecordingLevels: [CGFloat] = []
     var voiceError: String? = nil
     var onToggleVoiceRecording: (() -> Void)? = nil
     var onCancelVoiceRecording: (() -> Void)? = nil
@@ -111,6 +113,8 @@ struct ConversationComposer: View {
         onRemoveAttachment: ((UUID) -> Void)? = nil,
         onStopGenerating: (() -> Void)? = nil,
         voiceRecordingState: ConversationVoiceRecordingState = .idle,
+        voiceRecordingDuration: TimeInterval = 0,
+        voiceRecordingLevels: [CGFloat] = [],
         voiceError: String? = nil,
         onToggleVoiceRecording: (() -> Void)? = nil,
         onCancelVoiceRecording: (() -> Void)? = nil,
@@ -135,6 +139,8 @@ struct ConversationComposer: View {
         self.onRemoveAttachment = onRemoveAttachment
         self.onStopGenerating = onStopGenerating
         self.voiceRecordingState = voiceRecordingState
+        self.voiceRecordingDuration = voiceRecordingDuration
+        self.voiceRecordingLevels = voiceRecordingLevels
         self.voiceError = voiceError
         self.onToggleVoiceRecording = onToggleVoiceRecording
         self.onCancelVoiceRecording = onCancelVoiceRecording
@@ -234,7 +240,12 @@ struct ConversationComposer: View {
         .sensoryFeedback(.selection, trigger: isAttachmentMenuPresented)
     }
 
+    private var isVoiceCaptureActive: Bool {
+        voiceRecordingState != .idle
+    }
+
     private var isExpandedComposer: Bool {
+        guard !isVoiceCaptureActive else { return false }
         let hasDraftText = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return focused.wrappedValue || hasDraftText
     }
@@ -242,15 +253,127 @@ struct ConversationComposer: View {
     private var floatingComposerBar: some View {
         EmberGlassGroup(spacing: 10) {
             HStack(alignment: .bottom, spacing: 10) {
-                if onPickAttachment != nil && !isExpandedComposer {
+                if onPickAttachment != nil && !isExpandedComposer && !isVoiceCaptureActive {
                     attachmentTriggerButton
                 }
 
-                composerInputPill
+                if isVoiceCaptureActive {
+                    voiceRecordingPill
+                } else {
+                    composerInputPill
+                }
             }
             .frame(maxWidth: 680)
             .animation(reduceMotion ? nil : ConversationComposerMotion.pillSpring, value: isExpandedComposer)
+            .animation(reduceMotion ? nil : ConversationComposerMotion.pillSpring, value: voiceRecordingState)
         }
+    }
+
+    private var voiceRecordingPill: some View {
+        HStack(spacing: 10) {
+            if voiceRecordingState == .recording {
+                Button {
+                    onCancelVoiceRecording?()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 34, height: 34)
+                        .background(Color.primary.opacity(0.06), in: Circle())
+                        .frame(minWidth: EmberDesignTokens.minTapTarget, minHeight: EmberDesignTokens.minTapTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("取消录音")
+                .accessibilityIdentifier("conversation-voice-cancel")
+
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(Color(uiColor: .systemRed))
+                        .frame(width: 8, height: 8)
+                        .accessibilityHidden(true)
+
+                    voiceWaveformStrip
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 26)
+
+                    Text(Self.formattedRecordingDuration(voiceRecordingDuration))
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("正在录音，时长 \(Self.formattedRecordingDuration(voiceRecordingDuration))")
+                .accessibilityIdentifier("conversation-voice-waveform")
+
+                Button {
+                    onToggleVoiceRecording?()
+                } label: {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(EmberDesignTokens.chatUserBubble, in: Circle())
+                        .frame(minWidth: EmberDesignTokens.minTapTarget, minHeight: EmberDesignTokens.minTapTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("完成录音并发送")
+                .accessibilityIdentifier("conversation-voice-input")
+            } else {
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.small)
+
+                    Text("正在识别语音…")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
+
+                    Spacer(minLength: 8)
+
+                    if let onCancelVoiceRecording {
+                        Button(action: onCancelVoiceRecording) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 30, height: 30)
+                                .background(Color.primary.opacity(0.06), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("取消识别")
+                        .accessibilityIdentifier("conversation-voice-cancel")
+                    }
+                }
+                .padding(.horizontal, 14)
+                .frame(minHeight: 46)
+                .accessibilityIdentifier("conversation-voice-transcribing")
+            }
+        }
+        .padding(.horizontal, 4)
+        .frame(minHeight: 48)
+        .emberGlassRoundedSurface(cornerRadius: 24, interactive: true)
+    }
+
+    private var voiceWaveformStrip: some View {
+        let levels = voiceRecordingLevels.isEmpty
+            ? Array(repeating: CGFloat(0.20), count: 24)
+            : voiceRecordingLevels
+        return HStack(alignment: .center, spacing: 3) {
+            ForEach(Array(levels.enumerated()), id: \.offset) { _, level in
+                Capsule(style: .continuous)
+                    .fill(Color.primary.opacity(0.72))
+                    .frame(width: 2.5, height: max(4, min(24, level * 24)))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .center)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: levels)
+    }
+
+    private static func formattedRecordingDuration(_ seconds: TimeInterval) -> String {
+        let total = max(0, Int(seconds.rounded(.down)))
+        let mins = total / 60
+        let secs = total % 60
+        return String(format: "%d:%02d", mins, secs)
     }
 
     private var expandedAttachmentTriggerButton: some View {

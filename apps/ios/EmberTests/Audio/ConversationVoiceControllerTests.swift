@@ -22,6 +22,10 @@ final class ConversationVoiceControllerTests: XCTestCase {
             if let startError { throw startError }
         }
 
+        func currentNormalizedPower() -> CGFloat {
+            0.5
+        }
+
         func stopRecording() throws -> Data {
             stopCount += 1
             if let stopError { throw stopError }

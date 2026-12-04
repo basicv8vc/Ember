@@ -126,6 +126,8 @@ struct ConversationScreen<HeaderMenu: View, TopNotices: View>: View {
                 onRemoveAttachment: actions.onRemoveAttachment,
                 onStopGenerating: actions.stopGenerating,
                 voiceRecordingState: state.voiceRecordingState,
+                voiceRecordingDuration: state.voiceRecordingDuration,
+                voiceRecordingLevels: state.voiceRecordingLevels,
                 voiceError: state.voiceError,
                 onToggleVoiceRecording: actions.onToggleVoiceRecording,
                 onCancelVoiceRecording: actions.onCancelVoiceRecording,

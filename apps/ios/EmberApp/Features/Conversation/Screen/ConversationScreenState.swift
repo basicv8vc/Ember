@@ -76,6 +76,8 @@ struct ConversationScreenState {
     var isUploadingAttachment = false
     var attachmentError: String? = nil
     var voiceRecordingState: ConversationVoiceRecordingState = .idle
+    var voiceRecordingDuration: TimeInterval = 0
+    var voiceRecordingLevels: [CGFloat] = []
     var voicePlaybackState: ConversationVoicePlaybackState = .idle
     var voiceError: String? = nil
 }

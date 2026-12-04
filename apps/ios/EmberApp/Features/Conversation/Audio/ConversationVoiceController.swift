@@ -27,6 +27,7 @@ enum ConversationVoicePlaybackState: Equatable, Sendable {
 protocol ConversationAudioRecording: AnyObject {
     func requestPermission() async -> Bool
     func startRecording() throws
+    func currentNormalizedPower() -> CGFloat
     func stopRecording() throws -> Data
     func cancelRecording()
 }
@@ -69,6 +70,7 @@ final class AVConversationAudioRecorder: NSObject, ConversationAudioRecording {
         ]
 
         let newRecorder = try AVAudioRecorder(url: url, settings: settings)
+        newRecorder.isMeteringEnabled = true
         guard newRecorder.prepareToRecord(), newRecorder.record() else {
             try? FileManager.default.removeItem(at: url)
             throw EmberAudioError.recorderFailed
@@ -76,6 +78,15 @@ final class AVConversationAudioRecorder: NSObject, ConversationAudioRecording {
 
         recorder = newRecorder
         recordingURL = url
+    }
+
+    func currentNormalizedPower() -> CGFloat {
+        guard let activeRecorder = recorder, activeRecorder.isRecording else { return 0.12 }
+        activeRecorder.updateMeters()
+        let db = activeRecorder.averagePower(forChannel: 0) // -160...0 dB
+        let clamped = max(-55.0, min(0.0, db))
+        let normalized = (clamped + 55.0) / 55.0
+        return CGFloat(max(0.12, min(1.0, normalized)))
     }
 
     func stopRecording() throws -> Data {
@@ -157,9 +168,13 @@ final class ConversationVoiceController {
 
     private var transcribeTask: Task<Void, Never>?
     private var playbackTask: Task<Void, Never>?
+    private var meteringTask: Task<Void, Never>?
+    private var recordingStartedAt: Date?
     private var lastAutoSpokenMessageID: String?
 
     private(set) var recordingState: ConversationVoiceRecordingState = .idle
+    private(set) var recordingDuration: TimeInterval = 0
+    private(set) var recordingAudioLevels: [CGFloat] = Array(repeating: 0.18, count: 28)
     private(set) var playbackState: ConversationVoicePlaybackState = .idle
     private(set) var voiceError: String?
     private(set) var pendingAutoSpeakNextReply = false
@@ -214,11 +229,25 @@ final class ConversationVoiceController {
     }
 
     func cancelRecording() {
+        stopMetering()
         transcribeTask?.cancel()
         transcribeTask = nil
         recorder.cancelRecording()
         recordingState = .idle
     }
+
+    #if DEBUG
+    func seedMockRecordingPreview() {
+        stopMetering()
+        recordingState = .recording
+        recordingDuration = 8
+        recordingAudioLevels = [
+            0.18, 0.30, 0.52, 0.78, 0.62, 0.35, 0.24, 0.44, 0.85, 0.96,
+            0.70, 0.48, 0.32, 0.56, 0.88, 0.74, 0.40, 0.26, 0.50, 0.92,
+            0.66, 0.42, 0.34, 0.60, 0.78, 0.46, 0.28, 0.20,
+        ]
+    }
+    #endif
 
     func togglePlayback(messageID: String, text: String) {
         if playbackState.activeMessageID == messageID {
@@ -271,6 +300,7 @@ final class ConversationVoiceController {
             do {
                 try self.recorder.startRecording()
                 self.recordingState = .recording
+                self.startMetering()
             } catch {
                 self.voiceError = (error as? EmberAudioError)?.localizedDescription
                     ?? EmberAudioError.recorderFailed.localizedDescription
@@ -279,8 +309,38 @@ final class ConversationVoiceController {
         }
     }
 
+    private func startMetering() {
+        stopMetering()
+        recordingStartedAt = Date()
+        recordingDuration = 0
+        recordingAudioLevels = Array(repeating: 0.16, count: 28)
+        meteringTask = Task { @MainActor [weak self] in
+            while let self, !Task.isCancelled, self.recordingState == .recording {
+                if let started = self.recordingStartedAt {
+                    self.recordingDuration = max(0, Date().timeIntervalSince(started))
+                }
+                let level = self.recorder.currentNormalizedPower()
+                var next = self.recordingAudioLevels
+                if next.count >= 28 {
+                    next.removeFirst()
+                }
+                next.append(level)
+                self.recordingAudioLevels = next
+                try? await Task.sleep(for: .milliseconds(80))
+            }
+        }
+    }
+
+    private func stopMetering() {
+        meteringTask?.cancel()
+        meteringTask = nil
+        recordingStartedAt = nil
+        recordingDuration = 0
+    }
+
     private func stopAndTranscribeFlow(onTranscriptReady: @escaping @MainActor (String) -> Void) {
         voiceError = nil
+        stopMetering()
         let audioData: Data
         do {
             audioData = try recorder.stopRecording()

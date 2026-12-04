@@ -127,7 +127,13 @@ final class LiveConversationHostModel {
         self.scheduleStore = ProactiveScheduleStore(repository: scheduleRepository)
         self.memoryStore = PersonalMemoryStore(repository: memoryRepository)
         self.voiceController = audioService.map {
-            ConversationVoiceController(service: $0, userDefaults: userDefaults)
+            let controller = ConversationVoiceController(service: $0, userDefaults: userDefaults)
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--ember-mock-voice-recording") {
+                controller.seedMockRecordingPreview()
+            }
+            #endif
+            return controller
         }
         self.cloudBaseURL = cloudBaseURL
         self.deviceAuthProvider = deviceAuthProvider
@@ -1471,6 +1477,8 @@ final class LiveConversationHostModel {
             isUploadingAttachment: isUploadingAttachment,
             attachmentError: attachmentError,
             voiceRecordingState: voiceController?.recordingState ?? .idle,
+            voiceRecordingDuration: voiceController?.recordingDuration ?? 0,
+            voiceRecordingLevels: voiceController?.recordingAudioLevels ?? [],
             voicePlaybackState: voiceController?.playbackState ?? .idle,
             voiceError: voiceController?.voiceError
         )

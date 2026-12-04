@@ -49,6 +49,7 @@ final class LiveConversationHostModel {
     let taskStore: SessionTaskStore
     let scheduleStore: ProactiveScheduleStore
     let memoryStore: PersonalMemoryStore
+    let voiceController: ConversationVoiceController?
     let cloudDeviceMonitor: CloudDeviceAdapterMonitor?
     let isMockMode: Bool
     let environmentBadge: String
@@ -104,6 +105,7 @@ final class LiveConversationHostModel {
         taskRepository: (any SessionTaskRepositoryProtocol)? = nil,
         scheduleRepository: (any ProactiveScheduleRepositoryProtocol)? = nil,
         memoryRepository: (any PersonalMemoryRepositoryProtocol)? = nil,
+        audioService: (any LiveAudioServiceProtocol)? = nil,
         cloudBaseURL: URL? = nil,
         deviceAuthProvider: (any AuthSessionProvider)? = nil,
         userDefaults: UserDefaults = .standard,
@@ -124,6 +126,9 @@ final class LiveConversationHostModel {
         self.taskStore = SessionTaskStore(repository: taskRepository)
         self.scheduleStore = ProactiveScheduleStore(repository: scheduleRepository)
         self.memoryStore = PersonalMemoryStore(repository: memoryRepository)
+        self.voiceController = audioService.map {
+            ConversationVoiceController(service: $0, userDefaults: userDefaults)
+        }
         self.cloudBaseURL = cloudBaseURL
         self.deviceAuthProvider = deviceAuthProvider
         self.userDefaults = userDefaults
@@ -326,6 +331,7 @@ final class LiveConversationHostModel {
         conversationRefreshTask = nil
         scheduleArrivalTask?.cancel()
         scheduleArrivalTask = nil
+        voiceController?.stopAll()
         isPollingPaused = false
         currentPollSessionID = UUID()
         currentStreamSessionID = UUID()
@@ -971,6 +977,7 @@ final class LiveConversationHostModel {
         conversationRefreshTask = nil
         scheduleArrivalTask?.cancel()
         scheduleArrivalTask = nil
+        voiceController?.stopAll()
         isPollingPaused = false
         currentPollSessionID = UUID()
         currentStreamSessionID = UUID()
@@ -1462,8 +1469,51 @@ final class LiveConversationHostModel {
             commandStatus: command,
             attachments: stagedAttachments,
             isUploadingAttachment: isUploadingAttachment,
-            attachmentError: attachmentError
+            attachmentError: attachmentError,
+            voiceRecordingState: voiceController?.recordingState ?? .idle,
+            voicePlaybackState: voiceController?.playbackState ?? .idle,
+            voiceError: voiceController?.voiceError
         )
+    }
+
+    func toggleVoiceRecording() {
+        voiceController?.toggleRecording { [weak self] transcript in
+            guard let self else { return }
+            Task { await self.send(transcript) }
+        }
+    }
+
+    func cancelVoiceRecording() {
+        voiceController?.cancelRecording()
+    }
+
+    func dismissVoiceError() {
+        voiceController?.dismissVoiceError()
+    }
+
+    func toggleSpeakMessage(id: String, text: String) {
+        voiceController?.togglePlayback(messageID: id, text: text)
+    }
+
+    func toggleAutoSpeakVoiceReplies() {
+        guard let voiceController else { return }
+        voiceController.autoSpeakVoiceReplies.toggle()
+    }
+
+    private func maybeAutoSpeakLatestEmberMessage() {
+        guard let voiceController,
+              voiceController.pendingAutoSpeakNextReply,
+              let messages = snapshot?.messages
+        else { return }
+        for message in messages.reversed() {
+            if case .ember(let text) = message.kind {
+                voiceController.maybeAutoSpeakLatestReply(
+                    messageID: message.id.rawValue.uuidString,
+                    text: text
+                )
+                return
+            }
+        }
     }
 
     var supportsMemoryCapability: Bool {
@@ -1984,6 +2034,7 @@ final class LiveConversationHostModel {
                 case .completed:
                     self.reply = .idle
                     self.status = nil
+                    self.maybeAutoSpeakLatestEmberMessage()
                 case .failed:
                     self.reply = .failed(message: LiveConversationCopy.turnFailed, retryable: false)
                     self.status = nil
@@ -2088,6 +2139,7 @@ final class LiveConversationHostModel {
                         status = nil
                         pollTask = nil
                         isPollingPaused = false
+                        maybeAutoSpeakLatestEmberMessage()
                         await syncTasksFromCloud(snapshot: loaded)
                         await refreshSchedulesAndArmArrival()
                         return
@@ -2540,6 +2592,10 @@ private struct LiveChatTabView: View {
                 onChoosePhoto: { presentation.isShowingPhotoPicker = true },
                 onPickAttachment: { presentation.isShowingFileImporter = true },
                 onRemoveAttachment: { model.removeAttachment($0) },
+                onToggleVoiceRecording: model.voiceController != nil ? { model.toggleVoiceRecording() } : nil,
+                onCancelVoiceRecording: model.voiceController != nil ? { model.cancelVoiceRecording() } : nil,
+                onDismissVoiceError: model.voiceController != nil ? { model.dismissVoiceError() } : nil,
+                onToggleSpeakMessage: model.voiceController != nil ? { model.toggleSpeakMessage(id: $0, text: $1) } : nil,
                 onRefresh: {
                     await model.refreshConversationAndTasks()
                 },
@@ -2653,6 +2709,19 @@ private struct LiveChatTabView: View {
                 }
                 .disabled(model.isSigningOut || model.isLoading)
                 .accessibilityIdentifier("live-conversation-open-memory")
+            }
+
+            if let voiceController = model.voiceController {
+                Button {
+                    model.toggleAutoSpeakVoiceReplies()
+                } label: {
+                    Label {
+                        Text(voiceController.autoSpeakVoiceReplies ? "自动朗读语音回复：开" : "自动朗读语音回复：关")
+                    } icon: {
+                        Image(systemName: voiceController.autoSpeakVoiceReplies ? "speaker.wave.2.fill" : "speaker.slash")
+                    }
+                }
+                .accessibilityIdentifier("live-conversation-toggle-auto-speak")
             }
 
             Divider()
@@ -2937,6 +3006,10 @@ struct LiveChatDraftHost<HeaderMenu: View, TopNotices: View>: View {
     let onChoosePhoto: () -> Void
     let onPickAttachment: () -> Void
     let onRemoveAttachment: (UUID) -> Void
+    let onToggleVoiceRecording: (() -> Void)?
+    let onCancelVoiceRecording: (() -> Void)?
+    let onDismissVoiceError: (() -> Void)?
+    let onToggleSpeakMessage: ((String, String) -> Void)?
     let onRefresh: () async -> Void
     let headerMenu: HeaderMenu
     let topNotices: TopNotices
@@ -2960,6 +3033,10 @@ struct LiveChatDraftHost<HeaderMenu: View, TopNotices: View>: View {
         onChoosePhoto: @escaping () -> Void,
         onPickAttachment: @escaping () -> Void,
         onRemoveAttachment: @escaping (UUID) -> Void,
+        onToggleVoiceRecording: (() -> Void)? = nil,
+        onCancelVoiceRecording: (() -> Void)? = nil,
+        onDismissVoiceError: (() -> Void)? = nil,
+        onToggleSpeakMessage: ((String, String) -> Void)? = nil,
         onRefresh: @escaping () async -> Void,
         @ViewBuilder headerMenu: () -> HeaderMenu,
         @ViewBuilder topNotices: () -> TopNotices
@@ -2980,6 +3057,10 @@ struct LiveChatDraftHost<HeaderMenu: View, TopNotices: View>: View {
         self.onChoosePhoto = onChoosePhoto
         self.onPickAttachment = onPickAttachment
         self.onRemoveAttachment = onRemoveAttachment
+        self.onToggleVoiceRecording = onToggleVoiceRecording
+        self.onCancelVoiceRecording = onCancelVoiceRecording
+        self.onDismissVoiceError = onDismissVoiceError
+        self.onToggleSpeakMessage = onToggleSpeakMessage
         self.onRefresh = onRefresh
         self.headerMenu = headerMenu()
         self.topNotices = topNotices()
@@ -3001,7 +3082,11 @@ struct LiveChatDraftHost<HeaderMenu: View, TopNotices: View>: View {
                 onTakePhoto: onTakePhoto,
                 onChoosePhoto: onChoosePhoto,
                 onPickAttachment: onPickAttachment,
-                onRemoveAttachment: onRemoveAttachment
+                onRemoveAttachment: onRemoveAttachment,
+                onToggleVoiceRecording: onToggleVoiceRecording,
+                onCancelVoiceRecording: onCancelVoiceRecording,
+                onDismissVoiceError: onDismissVoiceError,
+                onToggleSpeakMessage: onToggleSpeakMessage
             ),
             composerNote: isMockMode
                 ? "conversation.composer.local_note"

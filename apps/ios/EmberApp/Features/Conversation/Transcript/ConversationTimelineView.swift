@@ -12,6 +12,7 @@ struct ConversationTimelineView: View {
     let emberMessageAuthorText: LocalizedStringKey
     let onBackgroundTap: () -> Void
     var onRefresh: (() async -> Void)? = nil
+    var onToggleSpeakMessage: ((String, String) -> Void)? = nil
     var topContentPadding: CGFloat = 18
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -275,7 +276,12 @@ struct ConversationTimelineView: View {
     private func timelineRow(_ entry: ConversationTimelineEntry) -> some View {
         switch entry {
         case .message(let message):
-            ConversationMessageBubble(message: message, authorText: emberMessageAuthorText)
+            ConversationMessageBubble(
+                message: message,
+                authorText: emberMessageAuthorText,
+                voicePlaybackState: state.voicePlaybackState,
+                onToggleSpeak: onToggleSpeakMessage
+            )
         case .activity(let activity):
             ConversationActivityRow(activity: activity)
         case .inlineContent(let content):
@@ -463,6 +469,8 @@ private struct ConversationEmptyStateView: View {
 private struct ConversationMessageBubble: View {
     let message: ConversationMessagePresentation
     let authorText: LocalizedStringKey
+    var voicePlaybackState: ConversationVoicePlaybackState = .idle
+    var onToggleSpeak: ((String, String) -> Void)? = nil
 
     private var isUser: Bool {
         message.author == .user
@@ -571,10 +579,41 @@ private struct ConversationMessageBubble: View {
                     message.accessibilityIdentifierOverride ?? "conversation-message-ember"
                 )
 
+                if let onToggleSpeak, !message.isStreaming {
+                    speakReplyButton(onToggleSpeak: onToggleSpeak)
+                        .padding(.leading, 6)
+                }
+
                 Spacer(minLength: 44)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    @ViewBuilder
+    private func speakReplyButton(onToggleSpeak: @escaping (String, String) -> Void) -> some View {
+        let isLoading = voicePlaybackState == .loading(messageID: message.id)
+        let isPlaying = voicePlaybackState == .playing(messageID: message.id)
+
+        Button {
+            onToggleSpeak(message.id, message.text)
+        } label: {
+            Group {
+                if isLoading {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Image(systemName: isPlaying ? "stop.circle.fill" : "speaker.wave.2")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(isPlaying ? Color.accentColor : Color.secondary)
+                }
+            }
+            .frame(width: 28, height: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isPlaying ? "停止朗读" : (isLoading ? "正在生成语音" : "朗读回复"))
+        .accessibilityIdentifier("conversation-message-speak-\(message.id)")
     }
 }
 

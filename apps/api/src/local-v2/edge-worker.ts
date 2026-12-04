@@ -55,7 +55,9 @@ import type { ReadinessCheck } from '../readiness.js';
 import { createB1TaskRoutes } from '../tasks/b1-task-routes.js';
 import { createB1TurnRoutes } from '../turns/turn-routes.js';
 import { createB3UploadArtifactRoutes } from '../uploads/b3-upload-artifact-routes.js';
+import { V2_AUDIO_MOUNT_PATH, createAudioRoutes } from './audio-routes.js';
 import { createDeviceRoutes } from './device-routes.js';
+import type { V2AudioGateway } from './fish-audio.js';
 import { createMemoryRoutes } from './memory-routes.js';
 import { createProactiveScheduleRoutes } from './proactive-schedule-routes.js';
 import { createPythonTaskRoutes } from './python-task-routes.js';
@@ -112,6 +114,8 @@ export interface LocalV2EdgeDependencies {
   readonly allowedHosts?: readonly string[];
   /** Optional Cloudflare R2 bucket for >1 MiB V2 uploads and task artifacts. */
   readonly r2Bucket?: R2BucketPort;
+  /** Optional Fish Audio (or local fake) gateway for V2 audio transcription & synthesis. */
+  readonly audioGateway?: V2AudioGateway | null;
   /** Resolve the canonical head from verified identity; request path IDs never select a head. */
   resolveAgentHead(auth: AuthContext): Promise<ResolvedAgentHead | null>;
   /** Read already-authorized local staged metadata, including attachments on accepted replays. */
@@ -402,6 +406,14 @@ export function createLocalV2EdgeWorker(deps: LocalV2EdgeDependencies) {
             );
           },
         ),
+      );
+
+      app.route(
+        V2_AUDIO_MOUNT_PATH,
+        createAudioRoutes({
+          authMiddleware: requireSessionAuth({ service: sessions }),
+          gateway: deps.audioGateway ?? null,
+        }),
       );
 
       app.route(

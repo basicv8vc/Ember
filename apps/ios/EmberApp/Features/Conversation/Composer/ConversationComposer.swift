@@ -83,6 +83,11 @@ struct ConversationComposer: View {
     var onPickAttachment: (() -> Void)? = nil
     var onRemoveAttachment: ((UUID) -> Void)? = nil
     var onStopGenerating: (() -> Void)? = nil
+    var voiceRecordingState: ConversationVoiceRecordingState = .idle
+    var voiceError: String? = nil
+    var onToggleVoiceRecording: (() -> Void)? = nil
+    var onCancelVoiceRecording: (() -> Void)? = nil
+    var onDismissVoiceError: (() -> Void)? = nil
     let onSend: (String) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -105,6 +110,11 @@ struct ConversationComposer: View {
         onPickAttachment: (() -> Void)? = nil,
         onRemoveAttachment: ((UUID) -> Void)? = nil,
         onStopGenerating: (() -> Void)? = nil,
+        voiceRecordingState: ConversationVoiceRecordingState = .idle,
+        voiceError: String? = nil,
+        onToggleVoiceRecording: (() -> Void)? = nil,
+        onCancelVoiceRecording: (() -> Void)? = nil,
+        onDismissVoiceError: (() -> Void)? = nil,
         onSend: @escaping (String) -> Void
     ) {
         _draft = draft
@@ -124,6 +134,11 @@ struct ConversationComposer: View {
         self.onPickAttachment = onPickAttachment
         self.onRemoveAttachment = onRemoveAttachment
         self.onStopGenerating = onStopGenerating
+        self.voiceRecordingState = voiceRecordingState
+        self.voiceError = voiceError
+        self.onToggleVoiceRecording = onToggleVoiceRecording
+        self.onCancelVoiceRecording = onCancelVoiceRecording
+        self.onDismissVoiceError = onDismissVoiceError
         self.onSend = onSend
     }
 
@@ -163,6 +178,11 @@ struct ConversationComposer: View {
 
     var body: some View {
         VStack(spacing: 7) {
+            if let voiceError {
+                voiceErrorBanner(voiceError)
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
+
             if let attachmentError {
                 attachmentErrorBanner(attachmentError)
                     .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
@@ -214,17 +234,49 @@ struct ConversationComposer: View {
         .sensoryFeedback(.selection, trigger: isAttachmentMenuPresented)
     }
 
+    private var isExpandedComposer: Bool {
+        let hasDraftText = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return focused.wrappedValue || hasDraftText
+    }
+
     private var floatingComposerBar: some View {
         EmberGlassGroup(spacing: 10) {
             HStack(alignment: .bottom, spacing: 10) {
-                if onPickAttachment != nil {
+                if onPickAttachment != nil && !isExpandedComposer {
                     attachmentTriggerButton
                 }
 
                 composerInputPill
             }
             .frame(maxWidth: 680)
+            .animation(reduceMotion ? nil : ConversationComposerMotion.pillSpring, value: isExpandedComposer)
         }
+    }
+
+    private var expandedAttachmentTriggerButton: some View {
+        Button {
+            isAttachmentMenuPresented.toggle()
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(.primary)
+                .frame(width: 36, height: 36)
+                .anchorPreference(key: ConversationAttachmentButtonAnchorKey.self, value: .bounds) { $0 }
+                .frame(minWidth: EmberDesignTokens.minTapTarget, minHeight: 38)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(hidesAttachmentTrigger ? 0 : (canOpenAttachmentMenu ? 1 : 0.45))
+        .allowsHitTesting(!hidesAttachmentTrigger)
+        .disabled(!canOpenAttachmentMenu)
+        .accessibilityLabel(Text("conversation.composer.attach_file", tableName: "Conversation"))
+        .accessibilityHint(Text("conversation.composer.attachment_menu.open_hint", tableName: "Conversation"))
+        .accessibilityValue(
+            canAttachMore
+                ? Text(verbatim: "")
+                : Text("conversation.composer.attachment_menu.file_limit_reached", tableName: "Conversation")
+        )
+        .accessibilityIdentifier("conversation-attach-file")
     }
 
     private var attachmentTriggerButton: some View {
@@ -255,28 +307,70 @@ struct ConversationComposer: View {
     }
 
     private var composerInputPill: some View {
-        HStack(alignment: .bottom, spacing: 2) {
-            TextField(
-                String(localized: "conversation.composer.placeholder", table: "Conversation"),
-                text: $draft,
-                axis: .vertical
-            )
-            .font(.body)
-            .lineLimit(1...6)
-            .textFieldStyle(.plain)
-            .focused(focused)
-            .submitLabel(.send)
-            .onSubmit(sendIfPossible)
-            .padding(.leading, 16)
-            .padding(.vertical, 11)
-            .accessibilityLabel(Text("conversation.composer.accessibility", tableName: "Conversation"))
-            .accessibilityIdentifier("conversation-composer-input")
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .bottom, spacing: 2) {
+                TextField(
+                    String(localized: "conversation.composer.placeholder", table: "Conversation"),
+                    text: $draft,
+                    axis: .vertical
+                )
+                .font(.body)
+                .lineLimit(1...6)
+                .textFieldStyle(.plain)
+                .focused(focused)
+                .submitLabel(.send)
+                .onSubmit(sendIfPossible)
+                .padding(.leading, 16)
+                .padding(.trailing, isExpandedComposer ? 16 : 0)
+                .padding(.top, isExpandedComposer ? 13 : 11)
+                .padding(.bottom, isExpandedComposer ? 8 : 11)
+                .accessibilityLabel(Text("conversation.composer.accessibility", tableName: "Conversation"))
+                .accessibilityIdentifier("conversation-composer-input")
 
-            trailingActionButton
-                .padding(.trailing, 2)
+                if !isExpandedComposer {
+                    if showsCollapsedVoiceButton {
+                        voiceInputButton
+                            .padding(.trailing, 2)
+                    } else {
+                        trailingActionButton
+                            .padding(.trailing, 2)
+                    }
+                }
+            }
+
+            if isExpandedComposer {
+                HStack(alignment: .center, spacing: 4) {
+                    if onPickAttachment != nil {
+                        expandedAttachmentTriggerButton
+                    }
+
+                    Spacer(minLength: 8)
+
+                    if onToggleVoiceRecording != nil {
+                        voiceInputButton
+                    }
+
+                    trailingActionButton
+                }
+                .padding(.horizontal, 6)
+                .padding(.bottom, 5)
+            }
         }
         .frame(minHeight: 46)
         .emberGlassRoundedSurface(cornerRadius: 23, interactive: true)
+        .animation(reduceMotion ? nil : ConversationComposerMotion.pillSpring, value: isExpandedComposer)
+        .animation(reduceMotion ? nil : ConversationComposerMotion.pillSpring, value: voiceRecordingState)
+    }
+
+    private var showsCollapsedVoiceButton: Bool {
+        guard onToggleVoiceRecording != nil else { return false }
+        if voiceRecordingState != .idle {
+            return true
+        }
+        if case .send = trailingAction {
+            return true
+        }
+        return false
     }
 
     @ViewBuilder
@@ -337,6 +431,111 @@ struct ConversationComposer: View {
             .accessibilityHint(Text("conversation.composer.stop_hint", tableName: "Conversation"))
             .accessibilityIdentifier("conversation-composer-stop")
         }
+    }
+
+    private var canUseVoiceInput: Bool {
+        !isComposerBusy && !isUploadingAttachment && voiceRecordingState != .transcribing
+    }
+
+    @ViewBuilder
+    private var voiceInputButton: some View {
+        switch voiceRecordingState {
+        case .idle:
+            Button {
+                focused.wrappedValue = false
+                onToggleVoiceRecording?()
+            } label: {
+                Image(systemName: "mic.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(canUseVoiceInput ? Color.primary : Color.secondary)
+                    .frame(width: 34, height: 34)
+                    .background(Color.primary.opacity(0.06), in: Circle())
+                    .frame(minWidth: EmberDesignTokens.minTapTarget, minHeight: EmberDesignTokens.minTapTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canUseVoiceInput)
+            .opacity(canUseVoiceInput ? 1 : 0.45)
+            .accessibilityLabel("语音输入")
+            .accessibilityHint("点击开始录音")
+            .accessibilityIdentifier("conversation-voice-input")
+
+        case .recording:
+            HStack(spacing: 2) {
+                if let onCancelVoiceRecording {
+                    Button(action: onCancelVoiceRecording) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, height: 28)
+                            .background(Color.primary.opacity(0.06), in: Circle())
+                            .frame(minWidth: 34, minHeight: EmberDesignTokens.minTapTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("取消录音")
+                    .accessibilityIdentifier("conversation-voice-cancel")
+                }
+
+                Button {
+                    onToggleVoiceRecording?()
+                } label: {
+                    Image(systemName: "stop.fill")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(Color(uiColor: .systemRed), in: Circle())
+                        .frame(minWidth: EmberDesignTokens.minTapTarget, minHeight: EmberDesignTokens.minTapTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("停止录音并发送")
+                .accessibilityIdentifier("conversation-voice-input")
+            }
+
+        case .transcribing:
+            ProgressView()
+                .controlSize(.small)
+                .frame(width: 34, height: 34)
+                .background(Color.primary.opacity(0.06), in: Circle())
+                .frame(minWidth: EmberDesignTokens.minTapTarget, minHeight: EmberDesignTokens.minTapTarget)
+                .accessibilityLabel("正在转写语音")
+                .accessibilityIdentifier("conversation-voice-input")
+        }
+    }
+
+    private func voiceErrorBanner(_ message: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "waveform.badge.exclamationmark")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color(uiColor: .systemRed))
+                .accessibilityHidden(true)
+
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(Color(uiColor: .systemRed))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            if let onDismissVoiceError {
+                Button(action: onDismissVoiceError) {
+                    Image(systemName: "xmark")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭提示")
+            }
+        }
+        .frame(maxWidth: 680, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.red.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.red.opacity(0.22), lineWidth: 0.75)
+        }
+        .accessibilityIdentifier("conversation-voice-error")
     }
 
     private func attachmentErrorBanner(_ message: String) -> some View {

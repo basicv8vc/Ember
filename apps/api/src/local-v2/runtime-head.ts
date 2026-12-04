@@ -28,13 +28,15 @@ import {
   type V2DispatchEnvelope,
 } from '@ember/runtime-v2';
 import { DurableObject } from 'cloudflare:workers';
+import type { V2AudioRuntimeEnv } from './fish-audio.js';
 import type { V2ModelRuntimeEnv } from './model-runtime.js';
 import { resolveV2GlobalCeilingOverride, resolveV2LocalCeilings } from './model-runtime.js';
 import { resolveV2AllowRecurringBriefs } from './runtime-config.js';
 import { deleteV2R2KeysStrict } from './r2-artifacts.js';
 import type { EdgeAgentHeadRpc, HeadScope } from './rpc.js';
 
-export interface LocalRuntimeEnv extends GlobalBudgetBindings, V2ModelRuntimeEnv {
+export interface LocalRuntimeEnv
+  extends GlobalBudgetBindings, V2ModelRuntimeEnv, V2AudioRuntimeEnv {
   readonly AGENT_HEAD: {
     getByName(name: string): AgentHeadDO;
     idFromName(name: string): DurableObjectState['id'];

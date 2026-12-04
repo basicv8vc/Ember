@@ -609,15 +609,26 @@ struct EmberCompanionSettingsSheet: View {
     @State private var draftName: String
     @State private var selectedColor: EmberCompanionColorTone
     @State private var selectedCharacter: EmberCompanionCharacter
+    @State private var draftFishAudioAPIKey: String
+    @State private var draftFishAudioReferenceID: String
+    @State private var draftAutoSpeakVoiceReplies: Bool
+    @State private var isAPIKeyVisible = false
     @State private var pokeCount = 0
     @FocusState private var isNameFocused: Bool
 
-    init(store: EmberCompanionStore, fallbackName: String) {
+    init(
+        store: EmberCompanionStore,
+        fallbackName: String,
+        audioSettings: FishAudioSettingsStore = .shared
+    ) {
         self.store = store
         self.fallbackName = fallbackName
         _draftName = State(initialValue: store.customName)
         _selectedColor = State(initialValue: store.colorTone)
         _selectedCharacter = State(initialValue: store.character)
+        _draftFishAudioAPIKey = State(initialValue: audioSettings.apiKey)
+        _draftFishAudioReferenceID = State(initialValue: audioSettings.referenceID)
+        _draftAutoSpeakVoiceReplies = State(initialValue: audioSettings.autoSpeakVoiceReplies)
     }
 
     var body: some View {
@@ -743,6 +754,9 @@ struct EmberCompanionSettingsSheet: View {
                             .padding(.horizontal, 20)
                         }
                     }
+
+                    // 语音 · Fish Audio
+                    fishAudioSettingsSection
                 }
                 .padding(.bottom, 36)
             }
@@ -750,6 +764,136 @@ struct EmberCompanionSettingsSheet: View {
         }
         .background(EmberDesignTokens.surfaceCanvas.ignoresSafeArea())
         .accessibilityIdentifier("companion-settings-sheet")
+    }
+
+    private var hasDraftAPIKey: Bool {
+        !draftFishAudioAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var fishAudioSettingsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text("语音 · Fish Audio")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                Text(hasDraftAPIKey ? "已配置" : "未配置")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(hasDraftAPIKey ? Color(uiColor: .systemGreen) : Color.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(
+                        (hasDraftAPIKey ? Color(uiColor: .systemGreen) : Color.primary).opacity(0.10),
+                        in: Capsule()
+                    )
+                    .accessibilityIdentifier("companion-fish-audio-status")
+            }
+            .padding(.horizontal, 20)
+
+            VStack(spacing: 0) {
+                // API Key input row
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("API Key")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+
+                    HStack(spacing: 8) {
+                        Group {
+                            if isAPIKeyVisible {
+                                TextField("输入 Fish Audio API Key", text: $draftFishAudioAPIKey)
+                            } else {
+                                SecureField("输入 Fish Audio API Key", text: $draftFishAudioAPIKey)
+                            }
+                        }
+                        .font(.subheadline.monospaced())
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .textContentType(.password)
+                        .accessibilityIdentifier("companion-fish-audio-api-key")
+
+                        if !draftFishAudioAPIKey.isEmpty {
+                            Button {
+                                draftFishAudioAPIKey = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("清除 API Key")
+                        }
+
+                        Button {
+                            isAPIKeyVisible.toggle()
+                        } label: {
+                            Image(systemName: isAPIKeyVisible ? "eye.slash" : "eye")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 28, height: 28)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(isAPIKeyVisible ? "隐藏 API Key" : "显示 API Key")
+                        .accessibilityIdentifier("companion-fish-audio-toggle-visibility")
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+
+                Divider()
+                    .padding(.leading, 16)
+
+                // Voice Reference ID row
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("音色 Reference ID（可选）")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+
+                    TextField("留空使用默认音色", text: $draftFishAudioReferenceID)
+                        .font(.subheadline.monospaced())
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("companion-fish-audio-reference-id")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+
+                Divider()
+                    .padding(.leading, 16)
+
+                // Auto-speak toggle row
+                Toggle(isOn: $draftAutoSpeakVoiceReplies) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("语音输入后自动朗读回复")
+                            .font(.subheadline)
+                            .foregroundStyle(.primary)
+                        Text("也可在每条回复旁手动点击播放")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .tint(EmberDesignTokens.chatUserBubble)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .accessibilityIdentifier("companion-fish-audio-auto-speak")
+            }
+            .background(
+                EmberDesignTokens.surfaceSubtle.opacity(0.45),
+                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(EmberDesignTokens.chatHairline, lineWidth: 1)
+            }
+            .padding(.horizontal, 20)
+
+            Text("API Key 仅加密保存在本机钥匙串中，用于 Fish Audio 语音输入与语音播报。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 24)
+        }
     }
 
     private var topBar: some View {
@@ -775,6 +919,11 @@ struct EmberCompanionSettingsSheet: View {
                     name: draftName,
                     colorTone: selectedColor,
                     character: selectedCharacter
+                )
+                FishAudioSettingsStore.shared.save(
+                    apiKey: draftFishAudioAPIKey,
+                    referenceID: draftFishAudioReferenceID,
+                    autoSpeakVoiceReplies: draftAutoSpeakVoiceReplies
                 )
                 dismiss()
             } label: {

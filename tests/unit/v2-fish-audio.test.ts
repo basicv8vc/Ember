@@ -324,4 +324,40 @@ describe('V2 audio routes', () => {
     expect(res.status).toBe(200);
     expect(seenKeys).toEqual(['user-byok-key-123']);
   });
+
+  it('streams Fish Audio TTS response chunks without full buffering', async () => {
+    const chunk1 = new Uint8Array([0xff, 0xfb, 0x90, 0x00]);
+    const chunk2 = new Uint8Array([0x01, 0x02, 0x03, 0x04]);
+    const fetchMock: AudioFetchLike = () => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(chunk1);
+          controller.enqueue(chunk2);
+          controller.close();
+        },
+      });
+      return Promise.resolve(
+        new Response(stream, {
+          status: 200,
+          headers: { 'Content-Type': 'audio/mpeg' },
+        }),
+      );
+    };
+
+    const client = new FishAudioClient({
+      apiKey: 'test-stream-key',
+      fetchImpl: fetchMock,
+    });
+    const app = createTestApp(client);
+    const res = await app.request(`${V2_AUDIO_MOUNT_PATH}${AUDIO_SYNTHESIZE_PATH}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'Stream me', format: 'mp3' }),
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('audio/mpeg');
+    expect(res.headers.get('x-ember-audio-simulated')).toBe('false');
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    expect(Array.from(bytes)).toEqual([...chunk1, ...chunk2]);
+  });
 });

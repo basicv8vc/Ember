@@ -48,6 +48,14 @@ enum EmberAudioError: Error, Equatable, LocalizedError, Sendable {
     }
 }
 
+protocol LiveAudioTTSSessionProtocol: AnyObject, Sendable {
+    var audioChunks: AsyncThrowingStream<Data, Error> { get }
+    func sendText(_ text: String) async throws
+    func flush() async throws
+    func finish() async throws
+    func close()
+}
+
 protocol LiveAudioServiceProtocol: Sendable {
     func transcribe(
         audioData: Data,
@@ -67,6 +75,11 @@ protocol LiveAudioServiceProtocol: Sendable {
         format: String,
         referenceID: String?
     ) async throws -> AsyncThrowingStream<Data, Error>
+
+    func openLiveTTSSession(
+        format: String,
+        referenceID: String?
+    ) async throws -> (any LiveAudioTTSSessionProtocol)?
 }
 
 extension LiveAudioServiceProtocol {
@@ -80,6 +93,13 @@ extension LiveAudioServiceProtocol {
             continuation.yield(fullData)
             continuation.finish()
         }
+    }
+
+    func openLiveTTSSession(
+        format: String,
+        referenceID: String?
+    ) async throws -> (any LiveAudioTTSSessionProtocol)? {
+        nil
     }
 }
 
@@ -334,6 +354,42 @@ struct LiveAudioClient: LiveAudioServiceProtocol {
         }
     }
 
+    func openLiveTTSSession(
+        format: String = "mp3",
+        referenceID: String? = nil
+    ) async throws -> (any LiveAudioTTSSessionProtocol)? {
+        var additionalHeaders: [String: String] = [:]
+        if let userAPIKey = FishAudioSettingsStore.currentAPIKeySnapshot() {
+            additionalHeaders[Self.byokAPIKeyHeader] = userAPIKey
+        }
+
+        let request = EmberAuthenticatedRequest(
+            method: "GET",
+            pathComponents: ["v2", "audio", "tts", "live"],
+            idempotency: .idempotentRead,
+            additionalHeaders: additionalHeaders,
+            timeoutOverride: Self.audioRequestTimeout
+        )
+
+        let wsRequest: URLRequest
+        do {
+            wsRequest = try await auth.authorizedWebSocketRequest(request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw EmberAudioError.upstreamFailed
+        }
+
+        let resolvedReferenceID = referenceID ?? FishAudioSettingsStore.currentReferenceIDSnapshot()
+        let session = WebSocketLiveAudioTTSSession(
+            request: wsRequest,
+            format: format,
+            referenceID: resolvedReferenceID
+        )
+        try await session.start()
+        return session
+    }
+
     static func sanitizeTranscript(_ raw: String) -> String {
         raw.replacingOccurrences(of: #"<\|[^|<>]+\|>"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -392,6 +448,106 @@ struct LiveAudioClient: LiveAudioServiceProtocol {
 
         data.append(Data("--\(boundary)--\(lineBreak)".utf8))
         return data
+    }
+}
+
+final class WebSocketLiveAudioTTSSession: LiveAudioTTSSessionProtocol, @unchecked Sendable {
+    private let task: URLSessionWebSocketTask
+    private let format: String
+    private let referenceID: String?
+    let audioChunks: AsyncThrowingStream<Data, Error>
+    private let continuation: AsyncThrowingStream<Data, Error>.Continuation
+    private var receiveTask: Task<Void, Never>?
+
+    init(request: URLRequest, format: String, referenceID: String?, session: URLSession = .shared) {
+        let wsTask = session.webSocketTask(with: request)
+        self.task = wsTask
+        self.format = format
+        self.referenceID = referenceID
+
+        var capturedContinuation: AsyncThrowingStream<Data, Error>.Continuation?
+        self.audioChunks = AsyncThrowingStream { continuation in
+            capturedContinuation = continuation
+        }
+        self.continuation = capturedContinuation!
+    }
+
+    func start() async throws {
+        task.resume()
+        var payload: [String: Any] = [
+            "event": "start",
+            "format": format,
+        ]
+        if let referenceID, !referenceID.isEmpty {
+            payload["reference_id"] = referenceID
+        }
+        try await sendJSON(payload)
+
+        let wsTask = self.task
+        let cont = self.continuation
+        let loop = Task {
+            while !Task.isCancelled {
+                do {
+                    let message = try await wsTask.receive()
+                    switch message {
+                    case .data(let data):
+                        if !data.isEmpty {
+                            cont.yield(data)
+                        }
+                    case .string(let text):
+                        if text.contains("\"finish\"") {
+                            cont.finish()
+                            return
+                        }
+                    @unknown default:
+                        break
+                    }
+                } catch is CancellationError {
+                    cont.finish()
+                    return
+                } catch {
+                    // Normal socket close after finish ends the stream gracefully.
+                    if wsTask.closeCode == .normalClosure {
+                        cont.finish()
+                    } else {
+                        cont.finish(throwing: EmberAudioError.networkFailed)
+                    }
+                    return
+                }
+            }
+            cont.finish()
+        }
+        self.receiveTask = loop
+        cont.onTermination = { _ in
+            loop.cancel()
+            wsTask.cancel(with: .normalClosure, reason: nil)
+        }
+    }
+
+    func sendText(_ text: String) async throws {
+        guard !text.isEmpty else { return }
+        try await sendJSON(["event": "text", "text": text])
+    }
+
+    func flush() async throws {
+        try await sendJSON(["event": "flush"])
+    }
+
+    func finish() async throws {
+        try await sendJSON(["event": "stop"])
+    }
+
+    func close() {
+        receiveTask?.cancel()
+        receiveTask = nil
+        continuation.finish()
+        task.cancel(with: .normalClosure, reason: nil)
+    }
+
+    private func sendJSON(_ object: [String: Any]) async throws {
+        let data = try JSONSerialization.data(withJSONObject: object)
+        guard let text = String(data: data, encoding: .utf8) else { return }
+        try await task.send(.string(text))
     }
 }
 

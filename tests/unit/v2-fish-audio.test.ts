@@ -4,10 +4,12 @@ import { requestIdMiddleware, type AppBindings } from '../../apps/api/src/http/a
 import {
   AUDIO_SYNTHESIZE_PATH,
   AUDIO_TRANSCRIBE_PATH,
+  AUDIO_TTS_LIVE_PATH,
   FISH_AUDIO_BYOK_HEADER,
   V2_AUDIO_MOUNT_PATH,
   createAudioRoutes,
 } from '../../apps/api/src/local-v2/audio-routes.js';
+import { decodeFishMsgpack, encodeFishMsgpack } from '../../apps/api/src/local-v2/fish-msgpack.js';
 import {
   FISH_AUDIO_DEFAULT_ASR_MODEL,
   FISH_AUDIO_DEFAULT_TTS_MODEL,
@@ -359,5 +361,30 @@ describe('V2 audio routes', () => {
     expect(res.headers.get('x-ember-audio-simulated')).toBe('false');
     const bytes = new Uint8Array(await res.arrayBuffer());
     expect(Array.from(bytes)).toEqual([...chunk1, ...chunk2]);
+  });
+
+  it('round-trips Fish Audio live WebSocket MessagePack frames', () => {
+    const startFrame = {
+      event: 'start',
+      request: { text: '', format: 'mp3', reference_id: 'voice-123' },
+    };
+    expect(decodeFishMsgpack(encodeFishMsgpack(startFrame))).toEqual(startFrame);
+
+    const audioPayload = new Uint8Array([0xff, 0xfb, 0x90, 0x00, 0x12, 0x34]);
+    const audioFrame = { event: 'audio', audio: audioPayload };
+    const decoded = decodeFishMsgpack(encodeFishMsgpack(audioFrame)) as {
+      event: string;
+      audio: Uint8Array;
+    };
+    expect(decoded.event).toBe('audio');
+    expect(Array.from(decoded.audio)).toEqual(Array.from(audioPayload));
+  });
+
+  it('requires WebSocket upgrade header on /v2/audio/tts/live', async () => {
+    const app = createTestApp(new FakeAudioGateway());
+    const res = await app.request(`${V2_AUDIO_MOUNT_PATH}${AUDIO_TTS_LIVE_PATH}`, {
+      method: 'GET',
+    });
+    expect(res.status).toBe(426);
   });
 });

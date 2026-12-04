@@ -332,6 +332,25 @@ public actor LiveAuthSessionCoordinator: RefreshingAuthSessionProvider {
         )
     }
 
+    /// Builds an authenticated `URLRequest` with a `wss://` (or `ws://`) URL for WebSocket upgrades.
+    public func authorizedWebSocketRequest(_ request: EmberAuthenticatedRequest) async throws -> URLRequest {
+        guard !isLoggingOut else { throw AuthError.sessionEnded }
+        let session = try await validSessionForRequest()
+        guard !isLoggingOut, record?.accessToken == session.accessToken else {
+            throw AuthError.sessionEnded
+        }
+        var urlRequest = try transport.makeRequest(request, accessToken: session.accessToken)
+        if let url = urlRequest.url, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            if components.scheme == "https" {
+                components.scheme = "wss"
+            } else if components.scheme == "http" {
+                components.scheme = "ws"
+            }
+            urlRequest.url = components.url
+        }
+        return urlRequest
+    }
+
     private func executeAuthorized<Response>(
         _ request: EmberAuthenticatedRequest,
         perform: (URLRequest) async throws -> Response,

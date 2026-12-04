@@ -1953,15 +1953,21 @@ final class LiveConversationHostModel {
             var firstDeltaAt: ContinuousClock.Instant?
             var deltaCount = 0
             var committedTurn: LiveB1Turn?
+            var committedResponseMessageID: String?
             var handedOff = false
             var streamInterrupted = false
+            let liveVoiceStreamID = streamSessionID.uuidString
+            self.voiceController?.beginLiveReplySpeech(streamID: liveVoiceStreamID)
 
             do {
                 for try await event in stream {
                     guard self.sessionGeneration == expectedGeneration,
                           self.currentStreamSessionID == streamSessionID,
                           !Task.isCancelled,
-                          !self.requiresSignIn else { return }
+                          !self.requiresSignIn else {
+                        self.voiceController?.cancelLiveReplySpeech(streamID: liveVoiceStreamID)
+                        return
+                    }
 
                     switch event {
                     case .delta(_, let chunk):
@@ -1971,9 +1977,11 @@ final class LiveConversationHostModel {
                                 firstDeltaAt = self.monotonicNow()
                             }
                             self.streamingReplyText = (self.streamingReplyText ?? "") + chunk
+                            self.voiceController?.appendLiveReplyDelta(chunk, streamID: liveVoiceStreamID)
                         }
                     case .committed(let turn, let responseMessageID, _, let webEvidence):
                         committedTurn = turn
+                        committedResponseMessageID = responseMessageID.uuidString
                         if let webEvidence, webEvidence.hasDisplayableSources {
                             let convID = ConversationID(rawValue: turn.conversationID)
                             let msgID = MessageID(rawValue: responseMessageID)
@@ -1983,26 +1991,40 @@ final class LiveConversationHostModel {
                         }
                     case .handedOff:
                         handedOff = true
+                        self.voiceController?.cancelLiveReplySpeech(streamID: liveVoiceStreamID)
                     }
                     if committedTurn != nil || handedOff {
                         break
                     }
                 }
             } catch is CancellationError {
+                self.voiceController?.cancelLiveReplySpeech(streamID: liveVoiceStreamID)
                 return
             } catch {
                 // Post-acceptance stream interruption falls back to durable B1 polling/reconciliation.
                 streamInterrupted = true
+                self.voiceController?.cancelLiveReplySpeech(streamID: liveVoiceStreamID)
             }
 
             guard self.sessionGeneration == expectedGeneration,
                   self.currentStreamSessionID == streamSessionID,
                   !Task.isCancelled,
-                  !self.requiresSignIn else { return }
+                  !self.requiresSignIn else {
+                self.voiceController?.cancelLiveReplySpeech(streamID: liveVoiceStreamID)
+                return
+            }
 
             self.streamTask = nil
 
             if let turn = committedTurn {
+                let finalStreamedText = self.streamingReplyText ?? ""
+                if let committedResponseMessageID {
+                    self.voiceController?.finishLiveReplySpeech(
+                        streamID: liveVoiceStreamID,
+                        committedMessageID: committedResponseMessageID,
+                        finalText: finalStreamedText
+                    )
+                }
                 await self.repository.finishTurnFromStream(turn)
                 let e2eMs = Self.elapsedMilliseconds(from: startedAt, to: self.monotonicNow())
                 let ttftMs = firstDeltaAt.map { Self.elapsedMilliseconds(from: startedAt, to: $0) }

@@ -33,6 +33,12 @@ export default {
       sessions,
       allowedHosts,
       audioGateway,
+      audioLiveConfig: {
+        ...(env.FISH_AUDIO_API_KEY ? { apiKey: env.FISH_AUDIO_API_KEY } : {}),
+        ...(env.FISH_AUDIO_API_BASE_URL ? { baseUrl: env.FISH_AUDIO_API_BASE_URL } : {}),
+        ...(env.FISH_AUDIO_TTS_MODEL ? { ttsModel: env.FISH_AUDIO_TTS_MODEL } : {}),
+        ...(env.FISH_AUDIO_REFERENCE_ID ? { defaultReferenceId: env.FISH_AUDIO_REFERENCE_ID } : {}),
+      },
       readiness: createD1RecoveryReadiness(env.D1_RECOVERY),
       ...(env.EMBER_BLOBS === undefined ? {} : { r2Bucket: env.EMBER_BLOBS }),
       async resolveAgentHead(auth) {

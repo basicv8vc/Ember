@@ -4,6 +4,8 @@ import { requestIdOf, type AppBindings, type AppContext } from '../http/app-cont
 import { readBoundedBodyBytes, readJsonBody } from '../http/bounded-body.js';
 import { respondInvalidArgument, toInternalErrorResponse } from '../http/error-mapping.js';
 import {
+  FISH_AUDIO_DEFAULT_BASE_URL,
+  FISH_AUDIO_DEFAULT_TTS_MODEL,
   FishAudioClient,
   FishAudioError,
   MAX_AUDIO_SYNTHESIZE_TEXT_CHARS,
@@ -11,10 +13,12 @@ import {
   type AudioOutputFormat,
   type V2AudioGateway,
 } from './fish-audio.js';
+import { decodeFishMsgpack, encodeFishMsgpack } from './fish-msgpack.js';
 
 export const V2_AUDIO_MOUNT_PATH = '/v2';
 export const AUDIO_TRANSCRIBE_PATH = '/audio/transcribe';
 export const AUDIO_SYNTHESIZE_PATH = '/audio/synthesize';
+export const AUDIO_TTS_LIVE_PATH = '/audio/tts/live';
 export const FISH_AUDIO_BYOK_HEADER = 'x-fish-audio-key';
 
 const MAX_SYNTHESIZE_REQUEST_BYTES = 16 * 1024;
@@ -22,10 +26,18 @@ const MAX_BYOK_API_KEY_LENGTH = 256;
 const ALLOWED_FORMATS: ReadonlySet<string> = new Set(['mp3', 'wav', 'opus']);
 const ALLOWED_RAW_AUDIO_PREFIX = 'audio/';
 
+export interface LiveTtsProxyConfig {
+  readonly apiKey?: string;
+  readonly baseUrl?: string;
+  readonly ttsModel?: string;
+  readonly defaultReferenceId?: string;
+}
+
 export interface AudioRouteDependencies {
   readonly authMiddleware: MiddlewareHandler<AppBindings>;
   readonly gateway: V2AudioGateway | null;
   readonly byokGatewayFactory?: (apiKey: string) => V2AudioGateway;
+  readonly liveTtsConfig?: LiveTtsProxyConfig;
 }
 
 function parseByokApiKey(rawHeader: string | undefined): string | null {
@@ -345,6 +357,158 @@ export function createAudioRoutes(deps: AudioRouteDependencies): Hono<AppBinding
       }
       return c.json(toInternalErrorResponse(requestIdOf(c)), 500);
     }
+  });
+
+  routes.get(AUDIO_TTS_LIVE_PATH, deps.authMiddleware, async (c) => {
+    const upgradeHeader = c.req.header('upgrade')?.toLowerCase();
+    if (upgradeHeader !== 'websocket') {
+      return respondAudioError(c, 426, 'UPGRADE_REQUIRED', 'Expected WebSocket upgrade request');
+    }
+
+    const byokKey = parseByokApiKey(c.req.header(FISH_AUDIO_BYOK_HEADER));
+    const apiKey = byokKey ?? deps.liveTtsConfig?.apiKey?.trim() ?? null;
+    if (!apiKey) {
+      return respondAudioError(c, 503, 'AUDIO_UNAVAILABLE', 'Audio service is not configured');
+    }
+
+    const WebSocketPairCtor = (
+      globalThis as unknown as {
+        WebSocketPair?: new () => { 0: WebSocket; 1: WebSocket & { accept(): void } };
+      }
+    ).WebSocketPair;
+    if (typeof WebSocketPairCtor !== 'function') {
+      return respondAudioError(c, 503, 'AUDIO_UNAVAILABLE', 'WebSocket proxy is unavailable');
+    }
+
+    const baseUrl = (deps.liveTtsConfig?.baseUrl?.trim() || FISH_AUDIO_DEFAULT_BASE_URL).replace(
+      /\/+$/,
+      '',
+    );
+    const ttsModel = deps.liveTtsConfig?.ttsModel?.trim() || FISH_AUDIO_DEFAULT_TTS_MODEL;
+    const defaultReferenceId = deps.liveTtsConfig?.defaultReferenceId?.trim() || undefined;
+
+    let upstreamRes: Response & { webSocket?: WebSocket & { accept(): void } };
+    try {
+      upstreamRes = (await fetch(`${baseUrl}/v1/tts/live`, {
+        headers: {
+          Upgrade: 'websocket',
+          Authorization: `Bearer ${apiKey}`,
+          model: ttsModel,
+        },
+      })) as Response & { webSocket?: WebSocket & { accept(): void } };
+    } catch {
+      return respondAudioError(c, 502, 'AUDIO_UPSTREAM_ERROR', 'Failed to connect to Fish Audio');
+    }
+
+    const upstreamWs = upstreamRes.webSocket;
+    if (!upstreamWs) {
+      return respondAudioError(
+        c,
+        upstreamRes.status === 429 ? 429 : 502,
+        upstreamRes.status === 429 ? 'RATE_LIMITED' : 'AUDIO_UPSTREAM_ERROR',
+        'Fish Audio live TTS handshake failed',
+      );
+    }
+
+    const pair = new WebSocketPairCtor();
+    const clientWs = pair[0];
+    const serverWs = pair[1];
+    serverWs.accept();
+    upstreamWs.accept();
+
+    let closed = false;
+    const closeBoth = (code = 1000, reason = ''): void => {
+      if (closed) return;
+      closed = true;
+      try {
+        serverWs.close(code, reason);
+      } catch {
+        // Ignore already-closed errors.
+      }
+      try {
+        upstreamWs.close(code, reason);
+      } catch {
+        // Ignore already-closed errors.
+      }
+    };
+
+    serverWs.addEventListener('message', (event) => {
+      if (closed || typeof event.data !== 'string') return;
+      let parsed: Record<string, unknown>;
+      try {
+        const raw = JSON.parse(event.data) as unknown;
+        if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return;
+        parsed = raw as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      const ev = parsed.event;
+      if (ev === 'start') {
+        const format =
+          typeof parsed.format === 'string' && ALLOWED_FORMATS.has(parsed.format)
+            ? parsed.format
+            : 'mp3';
+        const refRaw = typeof parsed.reference_id === 'string' ? parsed.reference_id.trim() : '';
+        const referenceId = refRaw.length > 0 && refRaw.length <= 128 ? refRaw : defaultReferenceId;
+        upstreamWs.send(
+          encodeFishMsgpack({
+            event: 'start',
+            request: {
+              text: '',
+              format,
+              ...(referenceId ? { reference_id: referenceId } : {}),
+            },
+          }),
+        );
+      } else if (ev === 'text' && typeof parsed.text === 'string' && parsed.text.length > 0) {
+        upstreamWs.send(encodeFishMsgpack({ event: 'text', text: parsed.text }));
+      } else if (ev === 'flush') {
+        upstreamWs.send(encodeFishMsgpack({ event: 'flush' }));
+      } else if (ev === 'stop') {
+        upstreamWs.send(encodeFishMsgpack({ event: 'stop' }));
+      }
+    });
+
+    upstreamWs.addEventListener('message', (event) => {
+      if (closed) return;
+      if (!(event.data instanceof ArrayBuffer) && !(event.data instanceof Uint8Array)) return;
+      const bytes =
+        event.data instanceof Uint8Array ? event.data : new Uint8Array(event.data);
+      let decoded: unknown;
+      try {
+        decoded = decodeFishMsgpack(bytes);
+      } catch {
+        return;
+      }
+      if (decoded === null || typeof decoded !== 'object' || Array.isArray(decoded)) return;
+      const msg = decoded as Record<string, unknown>;
+      if (msg.event === 'audio' && msg.audio instanceof Uint8Array && msg.audio.byteLength > 0) {
+        serverWs.send(msg.audio);
+      } else if (msg.event === 'finish') {
+        try {
+          serverWs.send(
+            JSON.stringify({
+              event: 'finish',
+              reason: typeof msg.reason === 'string' ? msg.reason : 'stop',
+            }),
+          );
+        } catch {
+          // Ignore send errors on closing socket.
+        }
+        closeBoth(1000, 'finish');
+      }
+    });
+
+    serverWs.addEventListener('close', () => closeBoth(1000, 'client closed'));
+    serverWs.addEventListener('error', () => closeBoth(1011, 'client error'));
+    upstreamWs.addEventListener('close', () => closeBoth(1000, 'upstream closed'));
+    upstreamWs.addEventListener('error', () => closeBoth(1011, 'upstream error'));
+
+    return new Response(null, {
+      status: 101,
+      webSocket: clientWs,
+    } as ResponseInit & { webSocket: WebSocket });
   });
 
   return routes;

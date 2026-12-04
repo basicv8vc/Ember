@@ -88,7 +88,6 @@ struct ConversationComposer: View {
     var voiceRecordingLevels: [CGFloat] = []
     var voiceError: String? = nil
     var onToggleVoiceRecording: (() -> Void)? = nil
-    var onStopVoiceRecordingToDraft: (() -> Void)? = nil
     var onCancelVoiceRecording: (() -> Void)? = nil
     var onDismissVoiceError: (() -> Void)? = nil
     let onSend: (String) -> Void
@@ -118,7 +117,6 @@ struct ConversationComposer: View {
         voiceRecordingLevels: [CGFloat] = [],
         voiceError: String? = nil,
         onToggleVoiceRecording: (() -> Void)? = nil,
-        onStopVoiceRecordingToDraft: (() -> Void)? = nil,
         onCancelVoiceRecording: (() -> Void)? = nil,
         onDismissVoiceError: (() -> Void)? = nil,
         onSend: @escaping (String) -> Void
@@ -145,7 +143,6 @@ struct ConversationComposer: View {
         self.voiceRecordingLevels = voiceRecordingLevels
         self.voiceError = voiceError
         self.onToggleVoiceRecording = onToggleVoiceRecording
-        self.onStopVoiceRecordingToDraft = onStopVoiceRecordingToDraft
         self.onCancelVoiceRecording = onCancelVoiceRecording
         self.onDismissVoiceError = onDismissVoiceError
         self.onSend = onSend
@@ -298,37 +295,20 @@ struct ConversationComposer: View {
                     .accessibilityLabel("正在录音，时长 \(Self.formattedRecordingDuration(voiceRecordingDuration))")
                     .accessibilityIdentifier("conversation-voice-waveform")
 
-                HStack(spacing: 6) {
-                    if let onStopVoiceRecordingToDraft {
-                        Button(action: onStopVoiceRecordingToDraft) {
-                            Image(systemName: "stop.fill")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(.primary)
-                                .frame(width: 34, height: 34)
-                                .background(Color.primary.opacity(0.06), in: Circle())
-                                .frame(minWidth: 38, minHeight: EmberDesignTokens.minTapTarget)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("停止录音并转为文字")
-                        .accessibilityIdentifier("conversation-voice-stop-to-draft")
-                    }
-
-                    Button {
-                        onToggleVoiceRecording?()
-                    } label: {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 34, height: 34)
-                            .background(EmberDesignTokens.chatUserBubble, in: Circle())
-                            .frame(minWidth: EmberDesignTokens.minTapTarget, minHeight: EmberDesignTokens.minTapTarget)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("完成录音并发送")
-                    .accessibilityIdentifier("conversation-voice-input")
+                Button {
+                    onToggleVoiceRecording?()
+                } label: {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(EmberDesignTokens.chatUserBubble, in: Circle())
+                        .frame(minWidth: EmberDesignTokens.minTapTarget, minHeight: EmberDesignTokens.minTapTarget)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("完成录音并转为文字")
+                .accessibilityIdentifier("conversation-voice-input")
             } else {
                 HStack(spacing: 10) {
                     ProgressView()

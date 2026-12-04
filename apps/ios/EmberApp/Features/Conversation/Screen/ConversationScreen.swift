@@ -130,7 +130,6 @@ struct ConversationScreen<HeaderMenu: View, TopNotices: View>: View {
                 voiceRecordingLevels: state.voiceRecordingLevels,
                 voiceError: state.voiceError,
                 onToggleVoiceRecording: actions.onToggleVoiceRecording,
-                onStopVoiceRecordingToDraft: actions.onStopVoiceRecordingToDraft,
                 onCancelVoiceRecording: actions.onCancelVoiceRecording,
                 onDismissVoiceError: actions.onDismissVoiceError,
                 onSend: actions.send

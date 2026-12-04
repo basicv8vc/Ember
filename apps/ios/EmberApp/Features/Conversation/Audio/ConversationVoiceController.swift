@@ -228,11 +228,6 @@ final class ConversationVoiceController {
         }
     }
 
-    func stopRecordingToDraft(onDraftReady: @escaping @MainActor (String) -> Void) {
-        guard recordingState == .recording else { return }
-        stopAndTranscribeFlow(armAutoSpeak: false, onTranscriptReady: onDraftReady)
-    }
-
     func cancelRecording() {
         stopMetering()
         transcribeTask?.cancel()

@@ -1484,15 +1484,8 @@ final class LiveConversationHostModel {
         )
     }
 
-    func toggleVoiceRecording() {
-        voiceController?.toggleRecording { [weak self] transcript in
-            guard let self else { return }
-            Task { await self.send(transcript) }
-        }
-    }
-
-    func stopVoiceRecordingToDraft(onDraftReady: @escaping @MainActor (String) -> Void) {
-        voiceController?.stopRecordingToDraft(onDraftReady: onDraftReady)
+    func toggleVoiceRecording(onDraftReady: @escaping @MainActor (String) -> Void) {
+        voiceController?.toggleRecording(onTranscriptReady: onDraftReady)
     }
 
     func cancelVoiceRecording() {
@@ -2604,9 +2597,8 @@ private struct LiveChatTabView: View {
                 onChoosePhoto: { presentation.isShowingPhotoPicker = true },
                 onPickAttachment: { presentation.isShowingFileImporter = true },
                 onRemoveAttachment: { model.removeAttachment($0) },
-                onToggleVoiceRecording: model.voiceController != nil ? { model.toggleVoiceRecording() } : nil,
-                onStopVoiceRecordingToDraft: model.voiceController != nil
-                    ? { completion in model.stopVoiceRecordingToDraft(onDraftReady: completion) }
+                onToggleVoiceRecording: model.voiceController != nil
+                    ? { completion in model.toggleVoiceRecording(onDraftReady: completion) }
                     : nil,
                 onCancelVoiceRecording: model.voiceController != nil ? { model.cancelVoiceRecording() } : nil,
                 onDismissVoiceError: model.voiceController != nil ? { model.dismissVoiceError() } : nil,
@@ -3021,8 +3013,7 @@ struct LiveChatDraftHost<HeaderMenu: View, TopNotices: View>: View {
     let onChoosePhoto: () -> Void
     let onPickAttachment: () -> Void
     let onRemoveAttachment: (UUID) -> Void
-    let onToggleVoiceRecording: (() -> Void)?
-    let onStopVoiceRecordingToDraft: ((@escaping @MainActor (String) -> Void) -> Void)?
+    let onToggleVoiceRecording: ((@escaping @MainActor (String) -> Void) -> Void)?
     let onCancelVoiceRecording: (() -> Void)?
     let onDismissVoiceError: (() -> Void)?
     let onToggleSpeakMessage: ((String, String) -> Void)?
@@ -3049,8 +3040,7 @@ struct LiveChatDraftHost<HeaderMenu: View, TopNotices: View>: View {
         onChoosePhoto: @escaping () -> Void,
         onPickAttachment: @escaping () -> Void,
         onRemoveAttachment: @escaping (UUID) -> Void,
-        onToggleVoiceRecording: (() -> Void)? = nil,
-        onStopVoiceRecordingToDraft: ((@escaping @MainActor (String) -> Void) -> Void)? = nil,
+        onToggleVoiceRecording: ((@escaping @MainActor (String) -> Void) -> Void)? = nil,
         onCancelVoiceRecording: (() -> Void)? = nil,
         onDismissVoiceError: (() -> Void)? = nil,
         onToggleSpeakMessage: ((String, String) -> Void)? = nil,
@@ -3075,7 +3065,6 @@ struct LiveChatDraftHost<HeaderMenu: View, TopNotices: View>: View {
         self.onPickAttachment = onPickAttachment
         self.onRemoveAttachment = onRemoveAttachment
         self.onToggleVoiceRecording = onToggleVoiceRecording
-        self.onStopVoiceRecordingToDraft = onStopVoiceRecordingToDraft
         self.onCancelVoiceRecording = onCancelVoiceRecording
         self.onDismissVoiceError = onDismissVoiceError
         self.onToggleSpeakMessage = onToggleSpeakMessage
@@ -3101,8 +3090,7 @@ struct LiveChatDraftHost<HeaderMenu: View, TopNotices: View>: View {
                 onChoosePhoto: onChoosePhoto,
                 onPickAttachment: onPickAttachment,
                 onRemoveAttachment: onRemoveAttachment,
-                onToggleVoiceRecording: onToggleVoiceRecording,
-                onStopVoiceRecordingToDraft: onStopVoiceRecordingToDraft.map { handler in
+                onToggleVoiceRecording: onToggleVoiceRecording.map { handler in
                     {
                         handler { transcript in
                             draft = ConversationInteractionRules.insertingStarterPrompt(transcript, into: draft)

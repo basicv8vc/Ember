@@ -88,6 +88,7 @@ struct ConversationComposer: View {
     var voiceRecordingLevels: [CGFloat] = []
     var voiceError: String? = nil
     var onToggleVoiceRecording: (() -> Void)? = nil
+    var onStopVoiceRecordingToDraft: (() -> Void)? = nil
     var onCancelVoiceRecording: (() -> Void)? = nil
     var onDismissVoiceError: (() -> Void)? = nil
     let onSend: (String) -> Void
@@ -117,6 +118,7 @@ struct ConversationComposer: View {
         voiceRecordingLevels: [CGFloat] = [],
         voiceError: String? = nil,
         onToggleVoiceRecording: (() -> Void)? = nil,
+        onStopVoiceRecordingToDraft: (() -> Void)? = nil,
         onCancelVoiceRecording: (() -> Void)? = nil,
         onDismissVoiceError: (() -> Void)? = nil,
         onSend: @escaping (String) -> Void
@@ -143,6 +145,7 @@ struct ConversationComposer: View {
         self.voiceRecordingLevels = voiceRecordingLevels
         self.voiceError = voiceError
         self.onToggleVoiceRecording = onToggleVoiceRecording
+        self.onStopVoiceRecordingToDraft = onStopVoiceRecordingToDraft
         self.onCancelVoiceRecording = onCancelVoiceRecording
         self.onDismissVoiceError = onDismissVoiceError
         self.onSend = onSend
@@ -270,14 +273,14 @@ struct ConversationComposer: View {
     }
 
     private var voiceRecordingPill: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             if voiceRecordingState == .recording {
                 Button {
                     onCancelVoiceRecording?()
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.primary)
                         .frame(width: 34, height: 34)
                         .background(Color.primary.opacity(0.06), in: Circle())
                         .frame(minWidth: EmberDesignTokens.minTapTarget, minHeight: EmberDesignTokens.minTapTarget)
@@ -287,39 +290,45 @@ struct ConversationComposer: View {
                 .accessibilityLabel("取消录音")
                 .accessibilityIdentifier("conversation-voice-cancel")
 
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(Color(uiColor: .systemRed))
-                        .frame(width: 8, height: 8)
-                        .accessibilityHidden(true)
+                voiceWaveformStrip
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 24)
+                    .clipped()
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("正在录音，时长 \(Self.formattedRecordingDuration(voiceRecordingDuration))")
+                    .accessibilityIdentifier("conversation-voice-waveform")
 
-                    voiceWaveformStrip
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 26)
+                HStack(spacing: 6) {
+                    if let onStopVoiceRecordingToDraft {
+                        Button(action: onStopVoiceRecordingToDraft) {
+                            Image(systemName: "stop.fill")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(.primary)
+                                .frame(width: 34, height: 34)
+                                .background(Color.primary.opacity(0.06), in: Circle())
+                                .frame(minWidth: 38, minHeight: EmberDesignTokens.minTapTarget)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("停止录音并转为文字")
+                        .accessibilityIdentifier("conversation-voice-stop-to-draft")
+                    }
 
-                    Text(Self.formattedRecordingDuration(voiceRecordingDuration))
-                        .font(.caption.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .fixedSize()
+                    Button {
+                        onToggleVoiceRecording?()
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 34, height: 34)
+                            .background(EmberDesignTokens.chatUserBubble, in: Circle())
+                            .frame(minWidth: EmberDesignTokens.minTapTarget, minHeight: EmberDesignTokens.minTapTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("完成录音并发送")
+                    .accessibilityIdentifier("conversation-voice-input")
                 }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("正在录音，时长 \(Self.formattedRecordingDuration(voiceRecordingDuration))")
-                .accessibilityIdentifier("conversation-voice-waveform")
-
-                Button {
-                    onToggleVoiceRecording?()
-                } label: {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 34, height: 34)
-                        .background(EmberDesignTokens.chatUserBubble, in: Circle())
-                        .frame(minWidth: EmberDesignTokens.minTapTarget, minHeight: EmberDesignTokens.minTapTarget)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("完成录音并发送")
-                .accessibilityIdentifier("conversation-voice-input")
             } else {
                 HStack(spacing: 10) {
                     ProgressView()
@@ -356,16 +365,20 @@ struct ConversationComposer: View {
 
     private var voiceWaveformStrip: some View {
         let levels = voiceRecordingLevels.isEmpty
-            ? Array(repeating: CGFloat(0.20), count: 24)
+            ? Array(repeating: CGFloat(0.0), count: 44)
             : voiceRecordingLevels
-        return HStack(alignment: .center, spacing: 3) {
+        return HStack(alignment: .center, spacing: 2.5) {
             ForEach(Array(levels.enumerated()), id: \.offset) { _, level in
+                let isQuiet = level <= 0.05
                 Capsule(style: .continuous)
-                    .fill(Color.primary.opacity(0.72))
-                    .frame(width: 2.5, height: max(4, min(24, level * 24)))
+                    .fill(Color.primary.opacity(isQuiet ? 0.35 : 0.62))
+                    .frame(
+                        width: 2.2,
+                        height: isQuiet ? 2.2 : max(5, min(22, level * 22))
+                    )
             }
         }
-        .frame(maxWidth: .infinity, alignment: .center)
+        .frame(maxWidth: .infinity, alignment: .trailing)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: levels)
     }
 

@@ -184,6 +184,7 @@ struct ConversationScreenActions {
     var onPickAttachment: (() -> Void)?
     var onRemoveAttachment: ((UUID) -> Void)?
     var onToggleVoiceRecording: (() -> Void)?
+    var onStopVoiceRecordingToDraft: (() -> Void)?
     var onCancelVoiceRecording: (() -> Void)?
     var onDismissVoiceError: (() -> Void)?
     var onToggleSpeakMessage: ((String, String) -> Void)?
@@ -199,6 +200,7 @@ struct ConversationScreenActions {
         onPickAttachment: (() -> Void)? = nil,
         onRemoveAttachment: ((UUID) -> Void)? = nil,
         onToggleVoiceRecording: (() -> Void)? = nil,
+        onStopVoiceRecordingToDraft: (() -> Void)? = nil,
         onCancelVoiceRecording: (() -> Void)? = nil,
         onDismissVoiceError: (() -> Void)? = nil,
         onToggleSpeakMessage: ((String, String) -> Void)? = nil
@@ -213,6 +215,7 @@ struct ConversationScreenActions {
         self.onPickAttachment = onPickAttachment
         self.onRemoveAttachment = onRemoveAttachment
         self.onToggleVoiceRecording = onToggleVoiceRecording
+        self.onStopVoiceRecordingToDraft = onStopVoiceRecordingToDraft
         self.onCancelVoiceRecording = onCancelVoiceRecording
         self.onDismissVoiceError = onDismissVoiceError
         self.onToggleSpeakMessage = onToggleSpeakMessage

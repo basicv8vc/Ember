@@ -174,7 +174,7 @@ final class ConversationVoiceController {
 
     private(set) var recordingState: ConversationVoiceRecordingState = .idle
     private(set) var recordingDuration: TimeInterval = 0
-    private(set) var recordingAudioLevels: [CGFloat] = Array(repeating: 0.18, count: 28)
+    private(set) var recordingAudioLevels: [CGFloat] = Array(repeating: 0.0, count: 44)
     private(set) var playbackState: ConversationVoicePlaybackState = .idle
     private(set) var voiceError: String?
     private(set) var pendingAutoSpeakNextReply = false
@@ -222,10 +222,15 @@ final class ConversationVoiceController {
         case .idle:
             startRecordingFlow()
         case .recording:
-            stopAndTranscribeFlow(onTranscriptReady: onTranscriptReady)
+            stopAndTranscribeFlow(armAutoSpeak: true, onTranscriptReady: onTranscriptReady)
         case .transcribing:
             return
         }
+    }
+
+    func stopRecordingToDraft(onDraftReady: @escaping @MainActor (String) -> Void) {
+        guard recordingState == .recording else { return }
+        stopAndTranscribeFlow(armAutoSpeak: false, onTranscriptReady: onDraftReady)
     }
 
     func cancelRecording() {
@@ -241,10 +246,8 @@ final class ConversationVoiceController {
         stopMetering()
         recordingState = .recording
         recordingDuration = 8
-        recordingAudioLevels = [
-            0.18, 0.30, 0.52, 0.78, 0.62, 0.35, 0.24, 0.44, 0.85, 0.96,
-            0.70, 0.48, 0.32, 0.56, 0.88, 0.74, 0.40, 0.26, 0.50, 0.92,
-            0.66, 0.42, 0.34, 0.60, 0.78, 0.46, 0.28, 0.20,
+        recordingAudioLevels = Array(repeating: CGFloat(0.0), count: 31) + [
+            0.35, 0.72, 0.94, 0.80, 0.98, 0.86, 0.76, 0.58, 0.28, 0.46, 0.34, 0.22, 0.0,
         ]
     }
     #endif
@@ -313,15 +316,16 @@ final class ConversationVoiceController {
         stopMetering()
         recordingStartedAt = Date()
         recordingDuration = 0
-        recordingAudioLevels = Array(repeating: 0.16, count: 28)
+        recordingAudioLevels = Array(repeating: 0.0, count: 44)
         meteringTask = Task { @MainActor [weak self] in
             while let self, !Task.isCancelled, self.recordingState == .recording {
                 if let started = self.recordingStartedAt {
                     self.recordingDuration = max(0, Date().timeIntervalSince(started))
                 }
-                let level = self.recorder.currentNormalizedPower()
+                let rawLevel = self.recorder.currentNormalizedPower()
+                let level: CGFloat = rawLevel <= 0.14 ? 0.0 : rawLevel
                 var next = self.recordingAudioLevels
-                if next.count >= 28 {
+                if next.count >= 44 {
                     next.removeFirst()
                 }
                 next.append(level)
@@ -338,7 +342,10 @@ final class ConversationVoiceController {
         recordingDuration = 0
     }
 
-    private func stopAndTranscribeFlow(onTranscriptReady: @escaping @MainActor (String) -> Void) {
+    private func stopAndTranscribeFlow(
+        armAutoSpeak: Bool,
+        onTranscriptReady: @escaping @MainActor (String) -> Void
+    ) {
         voiceError = nil
         stopMetering()
         let audioData: Data
@@ -369,7 +376,7 @@ final class ConversationVoiceController {
                     self.voiceError = EmberAudioError.emptyAudio.localizedDescription
                     return
                 }
-                if self.autoSpeakVoiceReplies {
+                if armAutoSpeak && self.autoSpeakVoiceReplies {
                     self.pendingAutoSpeakNextReply = true
                 }
                 onTranscriptReady(trimmed)

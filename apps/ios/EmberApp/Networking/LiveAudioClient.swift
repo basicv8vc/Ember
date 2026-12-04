@@ -61,6 +61,26 @@ protocol LiveAudioServiceProtocol: Sendable {
         format: String,
         referenceID: String?
     ) async throws -> Data
+
+    func synthesizeStream(
+        text: String,
+        format: String,
+        referenceID: String?
+    ) async throws -> AsyncThrowingStream<Data, Error>
+}
+
+extension LiveAudioServiceProtocol {
+    func synthesizeStream(
+        text: String,
+        format: String,
+        referenceID: String?
+    ) async throws -> AsyncThrowingStream<Data, Error> {
+        let fullData = try await synthesize(text: text, format: format, referenceID: referenceID)
+        return AsyncThrowingStream { continuation in
+            continuation.yield(fullData)
+            continuation.finish()
+        }
+    }
 }
 
 private struct AudioTranscribeResponseDTO: Decodable {
@@ -220,6 +240,98 @@ struct LiveAudioClient: LiveAudioServiceProtocol {
             throw EmberAudioError.emptyAudio
         }
         return response.data
+    }
+
+    func synthesizeStream(
+        text: String,
+        format: String = "mp3",
+        referenceID: String? = nil
+    ) async throws -> AsyncThrowingStream<Data, Error> {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw EmberAudioError.invalidInput("播报内容不能为空。")
+        }
+
+        let resolvedReferenceID = referenceID ?? FishAudioSettingsStore.currentReferenceIDSnapshot()
+        let body = try JSONEncoder().encode(
+            AudioSynthesizeRequestDTO(
+                text: trimmed,
+                format: format,
+                referenceID: resolvedReferenceID
+            )
+        )
+
+        var additionalHeaders: [String: String] = [:]
+        if let userAPIKey = FishAudioSettingsStore.currentAPIKeySnapshot() {
+            additionalHeaders[Self.byokAPIKeyHeader] = userAPIKey
+        }
+
+        let accept: String
+        switch format {
+        case "wav": accept = "audio/wav"
+        case "opus": accept = "audio/ogg"
+        default: accept = "audio/mpeg"
+        }
+
+        let request = EmberAuthenticatedRequest(
+            method: "POST",
+            pathComponents: ["v2", "audio", "synthesize"],
+            body: body,
+            contentType: "application/json",
+            accept: accept,
+            idempotency: .idempotentRead,
+            additionalHeaders: additionalHeaders,
+            timeoutOverride: Self.audioRequestTimeout
+        )
+
+        let streamResponse: EmberAPIStreamResponse
+        do {
+            streamResponse = try await auth.authorizedStreamRequest(request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as EmberAudioError {
+            throw error
+        } catch let urlError as URLError {
+            throw Self.mapURLError(urlError)
+        } catch {
+            throw EmberAudioError.upstreamFailed
+        }
+        try Self.validateStatus(streamResponse.statusCode)
+
+        let asyncBytes = streamResponse.bytes
+        return AsyncThrowingStream { continuation in
+            let readerTask = Task {
+                var buffer = Data()
+                buffer.reserveCapacity(4096)
+                do {
+                    for try await byte in asyncBytes {
+                        if Task.isCancelled {
+                            continuation.finish()
+                            return
+                        }
+                        buffer.append(byte)
+                        if buffer.count >= 4096 {
+                            continuation.yield(buffer)
+                            buffer = Data()
+                            buffer.reserveCapacity(4096)
+                        }
+                    }
+                    if !buffer.isEmpty {
+                        continuation.yield(buffer)
+                    }
+                    continuation.finish()
+                } catch is CancellationError {
+                    continuation.finish()
+                } catch let urlError as URLError {
+                    continuation.finish(throwing: Self.mapURLError(urlError))
+                } catch {
+                    continuation.finish(throwing: EmberAudioError.networkFailed)
+                }
+            }
+            continuation.onTermination = { _ in
+                readerTask.cancel()
+            }
+        }
     }
 
     static func sanitizeTranscript(_ raw: String) -> String {

@@ -65,11 +65,23 @@ export interface AudioSynthesizeResult {
   readonly simulated: boolean;
 }
 
+export interface AudioSynthesizeStreamResult {
+  readonly stream: ReadableStream<Uint8Array>;
+  readonly contentType: string;
+  readonly format: AudioOutputFormat;
+  readonly provider: 'fish_audio';
+  readonly simulated: boolean;
+}
+
 export interface V2AudioGateway {
   readonly simulated: boolean;
   readonly provider: 'fish_audio';
   transcribe(input: AudioTranscribeInput, signal?: AbortSignal): Promise<AudioTranscribeResult>;
   synthesize(input: AudioSynthesizeInput, signal?: AbortSignal): Promise<AudioSynthesizeResult>;
+  synthesizeStream?(
+    input: AudioSynthesizeInput,
+    signal?: AbortSignal,
+  ): Promise<AudioSynthesizeStreamResult>;
 }
 
 export type AudioFetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -419,6 +431,94 @@ export class FishAudioClient implements V2AudioGateway {
     } finally {
       timed.cleanup();
     }
+  }
+
+  async synthesizeStream(
+    input: AudioSynthesizeInput,
+    outerSignal?: AbortSignal,
+  ): Promise<AudioSynthesizeStreamResult> {
+    const text = input.text.trim();
+    if (text.length === 0) {
+      throw new FishAudioError('invalid_argument', 'text must not be empty');
+    }
+
+    const referenceId = input.referenceId?.trim() || this.#defaultReferenceId;
+    const payload: Record<string, unknown> = {
+      text,
+      format: input.format,
+      ...(referenceId ? { reference_id: referenceId } : {}),
+    };
+
+    const timed = createTimedSignal(this.#timeoutMs, outerSignal);
+    let response: Response;
+    try {
+      response = await this.#fetchImpl(`${this.#baseUrl}/v1/tts`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.#apiKey}`,
+          'Content-Type': 'application/json',
+          model: this.#ttsModel,
+        },
+        body: JSON.stringify(payload),
+        signal: timed.signal,
+      });
+
+      if (!response.ok) {
+        timed.cleanup();
+        throw mapUpstreamStatus(response.status, 'synthesize');
+      }
+    } catch (error) {
+      timed.cleanup();
+      if (error instanceof FishAudioError) throw error;
+      if (error instanceof DOMException && error.name === 'TimeoutError') {
+        throw new FishAudioError('timeout', 'Fish Audio synthesis request timed out');
+      }
+      throw new FishAudioError('upstream_error', 'Fish Audio synthesis request failed');
+    }
+
+    const contentType =
+      response.headers.get('content-type') || audioFormatToContentType(input.format);
+    const upstreamBody = response.body;
+    if (upstreamBody === null) {
+      timed.cleanup();
+      throw new FishAudioError('upstream_error', 'Fish Audio returned empty audio stream');
+    }
+
+    const reader = upstreamBody.getReader();
+    const passthrough = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          const { done, value } = await reader.read();
+          if (done) {
+            timed.cleanup();
+            controller.close();
+            return;
+          }
+          if (value && value.byteLength > 0) {
+            controller.enqueue(value);
+          }
+        } catch (err) {
+          timed.cleanup();
+          controller.error(err);
+        }
+      },
+      async cancel(reason) {
+        timed.cleanup();
+        try {
+          await reader.cancel(reason);
+        } catch {
+          // Ignore upstream cancel errors.
+        }
+      },
+    });
+
+    return {
+      stream: passthrough,
+      contentType,
+      format: input.format,
+      provider: 'fish_audio',
+      simulated: false,
+    };
   }
 }
 

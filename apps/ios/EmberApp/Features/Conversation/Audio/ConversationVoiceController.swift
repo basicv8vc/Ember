@@ -1,3 +1,4 @@
+import AudioToolbox
 import AVFoundation
 import Foundation
 import Observation
@@ -35,9 +36,15 @@ protocol ConversationAudioRecording: AnyObject {
 @MainActor
 protocol ConversationAudioPlaying: AnyObject {
     var onFinished: (@MainActor () -> Void)? { get set }
+    var onPlaybackStarted: (@MainActor () -> Void)? { get set }
     func play(data: Data) throws
+    func beginStream(fileTypeHint: AudioFileTypeID) throws
+    func appendStreamChunk(_ data: Data) throws
+    func finishStream() throws
     func stop()
 }
+
+typealias AVConversationAudioPlayer = AVStreamingAudioPlayer
 
 @MainActor
 final class AVConversationAudioRecorder: NSObject, ConversationAudioRecording {
@@ -120,94 +127,6 @@ final class AVConversationAudioRecorder: NSObject, ConversationAudioRecording {
     }
 }
 
-@MainActor
-final class AVConversationAudioPlayer: NSObject, ConversationAudioPlaying, AVAudioPlayerDelegate {
-    var onFinished: (@MainActor () -> Void)?
-    private var player: AVAudioPlayer?
-    private var tempFileURL: URL?
-
-    func play(data: Data) throws {
-        stop()
-
-        guard !data.isEmpty else {
-            throw EmberAudioError.emptyAudio
-        }
-
-        let session = AVAudioSession.sharedInstance()
-        do {
-            try session.setCategory(.playback, mode: .default, options: [])
-            try session.setActive(true)
-        } catch {
-            let nsError = error as NSError
-            throw EmberAudioError.playbackFailedWithReason("音频会话异常 \(nsError.code)")
-        }
-
-        let format = Self.inferAudioFormat(from: data)
-        let audioPlayer: AVAudioPlayer
-        if let inMemoryPlayer = try? AVAudioPlayer(data: data, fileTypeHint: format.fileTypeHint) {
-            audioPlayer = inMemoryPlayer
-        } else {
-            do {
-                let url = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("ember-tts-\(UUID().uuidString).\(format.fileExtension)")
-                try data.write(to: url, options: .atomic)
-                tempFileURL = url
-                audioPlayer = try AVAudioPlayer(contentsOf: url, fileTypeHint: format.fileTypeHint)
-            } catch {
-                cleanupTempFile()
-                let nsError = error as NSError
-                throw EmberAudioError.playbackFailedWithReason("解码失败 \(nsError.code)")
-            }
-        }
-
-        audioPlayer.delegate = self
-        guard audioPlayer.prepareToPlay(), audioPlayer.play() else {
-            cleanupTempFile()
-            throw EmberAudioError.playbackFailed
-        }
-        player = audioPlayer
-    }
-
-    func stop() {
-        player?.stop()
-        player = nil
-        cleanupTempFile()
-    }
-
-    private func cleanupTempFile() {
-        if let url = tempFileURL {
-            try? FileManager.default.removeItem(at: url)
-            tempFileURL = nil
-        }
-    }
-
-    static func inferAudioFormat(from data: Data) -> (fileTypeHint: String, fileExtension: String) {
-        if data.count >= 4,
-           data[0] == 0x52, data[1] == 0x49, data[2] == 0x46, data[3] == 0x46 { // "RIFF"
-            return (AVFileType.wav.rawValue, "wav")
-        }
-        return (AVFileType.mp3.rawValue, "mp3")
-    }
-
-    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.player = nil
-            self.cleanupTempFile()
-            self.onFinished?()
-        }
-    }
-
-    nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: (any Error)?) {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.player = nil
-            self.cleanupTempFile()
-            self.onFinished?()
-        }
-    }
-}
-
 @MainActor @Observable
 final class ConversationVoiceController {
     private static let autoSpeakDefaultsKey = "ember.voice.autoSpeakVoiceReplies"
@@ -220,6 +139,13 @@ final class ConversationVoiceController {
 
     private var transcribeTask: Task<Void, Never>?
     private var playbackTask: Task<Void, Never>?
+    private var activePlaybackMessageID: String?
+    private var playbackGeneration: Int = 0
+    private var audioCache: [String: Data] = [:]
+    private var audioCacheOrder: [String] = []
+    private var audioCacheBytes: Int = 0
+    private static let maxAudioCacheEntries = 12
+    private static let maxAudioCacheBytes = 4 * 1024 * 1024
     private var meteringTask: Task<Void, Never>?
     private var recordingStartedAt: Date?
     private var lastAutoSpokenMessageID: String?
@@ -267,11 +193,17 @@ final class ConversationVoiceController {
     ) {
         self.service = service
         self.recorder = recorder ?? AVConversationAudioRecorder()
-        let resolvedPlayer = player ?? AVConversationAudioPlayer()
+        let resolvedPlayer = player ?? AVStreamingAudioPlayer()
         self.player = resolvedPlayer
         self.userDefaults = userDefaults
+        resolvedPlayer.onPlaybackStarted = { [weak self] in
+            guard let self, let activeID = self.activePlaybackMessageID else { return }
+            self.playbackState = .playing(messageID: activeID)
+        }
         resolvedPlayer.onFinished = { [weak self] in
-            self?.playbackState = .idle
+            guard let self else { return }
+            self.activePlaybackMessageID = nil
+            self.playbackState = .idle
         }
     }
 
@@ -318,6 +250,8 @@ final class ConversationVoiceController {
     }
 
     func stopPlayback() {
+        playbackGeneration &+= 1
+        activePlaybackMessageID = nil
         playbackTask?.cancel()
         playbackTask = nil
         player.stop()
@@ -463,36 +397,166 @@ final class ConversationVoiceController {
         let sanitizedText = Self.sanitizedSpeechText(from: text)
         guard !sanitizedText.isEmpty else { return }
 
+        let generation = playbackGeneration
+        activePlaybackMessageID = messageID
+
+        // Instant replay from in-memory cache (0ms latency, 0 network calls).
+        if let cachedAudio = audioCache[sanitizedText] {
+            do {
+                try player.play(data: cachedAudio)
+                if playbackGeneration == generation {
+                    playbackState = .playing(messageID: messageID)
+                }
+            } catch {
+                finishPlaybackIfCurrent(generation)
+                voiceError = (error as? EmberAudioError)?.localizedDescription
+                    ?? EmberAudioError.playbackFailed.localizedDescription
+            }
+            return
+        }
+
         playbackState = .loading(messageID: messageID)
         playbackTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            let audioData: Data
+
+            let stream: AsyncThrowingStream<Data, Error>
             do {
-                audioData = try await self.service.synthesize(
+                stream = try await self.service.synthesizeStream(
                     text: sanitizedText,
                     format: "mp3",
                     referenceID: nil
                 )
             } catch is CancellationError {
-                self.playbackState = .idle
+                self.finishPlaybackIfCurrent(generation)
                 return
             } catch {
-                self.playbackState = .idle
+                self.finishPlaybackIfCurrent(generation)
                 self.voiceError = (error as? EmberAudioError)?.localizedDescription
                     ?? EmberAudioError.upstreamFailed.localizedDescription
                 return
             }
 
-            guard !Task.isCancelled else { return }
+            var accumulated = Data()
+            var streamOpened = false
+            var streamingFailedBeforeStart = false
+
             do {
-                try self.player.play(data: audioData)
-                self.playbackState = .playing(messageID: messageID)
+                for try await chunk in stream {
+                    guard !Task.isCancelled, self.playbackGeneration == generation else { return }
+                    guard !chunk.isEmpty else { continue }
+                    accumulated.append(chunk)
+
+                    if streamingFailedBeforeStart {
+                        continue
+                    }
+
+                    if !streamOpened {
+                        let fileTypeHint: AudioFileTypeID = Self.inferStreamFileTypeID(from: chunk)
+                        do {
+                            try self.player.beginStream(fileTypeHint: fileTypeHint)
+                            streamOpened = true
+                        } catch {
+                            streamingFailedBeforeStart = true
+                            continue
+                        }
+                    }
+
+                    do {
+                        try self.player.appendStreamChunk(chunk)
+                    } catch {
+                        if self.playbackState == .playing(messageID: messageID) {
+                            throw error
+                        }
+                        self.player.stop()
+                        streamOpened = false
+                        streamingFailedBeforeStart = true
+                    }
+                }
             } catch is CancellationError {
-                self.playbackState = .idle
+                self.finishPlaybackIfCurrent(generation)
+                return
             } catch {
-                self.playbackState = .idle
+                self.player.stop()
+                self.finishPlaybackIfCurrent(generation)
                 self.voiceError = (error as? EmberAudioError)?.localizedDescription
-                    ?? EmberAudioError.playbackFailed.localizedDescription
+                    ?? EmberAudioError.upstreamFailed.localizedDescription
+                return
+            }
+
+            guard !Task.isCancelled, self.playbackGeneration == generation else { return }
+            guard !accumulated.isEmpty else {
+                self.player.stop()
+                self.finishPlaybackIfCurrent(generation)
+                self.voiceError = EmberAudioError.emptyAudio.localizedDescription
+                return
+            }
+
+            self.cacheAudio(accumulated, for: sanitizedText)
+
+            if streamOpened {
+                do {
+                    try self.player.finishStream()
+                    if self.playbackGeneration == generation,
+                       self.playbackState == .loading(messageID: messageID) {
+                        self.playbackState = .playing(messageID: messageID)
+                    }
+                } catch {
+                    // Fallback to buffered playback if streaming never started playing.
+                    if self.playbackState != .playing(messageID: messageID) {
+                        self.playBufferedFallback(accumulated, messageID: messageID, generation: generation)
+                    } else {
+                        self.finishPlaybackIfCurrent(generation)
+                        self.voiceError = (error as? EmberAudioError)?.localizedDescription
+                            ?? EmberAudioError.playbackFailed.localizedDescription
+                    }
+                }
+            } else {
+                self.playBufferedFallback(accumulated, messageID: messageID, generation: generation)
+            }
+        }
+    }
+
+    private func playBufferedFallback(_ data: Data, messageID: String, generation: Int) {
+        guard playbackGeneration == generation else { return }
+        do {
+            try player.play(data: data)
+            if playbackGeneration == generation {
+                playbackState = .playing(messageID: messageID)
+            }
+        } catch {
+            finishPlaybackIfCurrent(generation)
+            voiceError = (error as? EmberAudioError)?.localizedDescription
+                ?? EmberAudioError.playbackFailed.localizedDescription
+        }
+    }
+
+    private func finishPlaybackIfCurrent(_ generation: Int) {
+        guard playbackGeneration == generation else { return }
+        activePlaybackMessageID = nil
+        playbackState = .idle
+    }
+
+    static func inferStreamFileTypeID(from chunk: Data) -> AudioFileTypeID {
+        if chunk.count >= 4,
+           chunk[0] == 0x52, chunk[1] == 0x49, chunk[2] == 0x46, chunk[3] == 0x46 { // "RIFF"
+            return kAudioFileWAVEType
+        }
+        return kAudioFileMP3Type
+    }
+
+    private func cacheAudio(_ data: Data, for chunkText: String) {
+        guard !data.isEmpty, data.count <= Self.maxAudioCacheBytes else { return }
+        if let existing = audioCache[chunkText] {
+            audioCacheBytes -= existing.count
+            audioCacheOrder.removeAll { $0 == chunkText }
+        }
+        audioCache[chunkText] = data
+        audioCacheOrder.append(chunkText)
+        audioCacheBytes += data.count
+        while audioCacheOrder.count > Self.maxAudioCacheEntries || audioCacheBytes > Self.maxAudioCacheBytes {
+            let evictedKey = audioCacheOrder.removeFirst()
+            if let evicted = audioCache.removeValue(forKey: evictedKey) {
+                audioCacheBytes -= evicted.count
             }
         }
     }
@@ -502,6 +566,175 @@ final class ConversationVoiceController {
         if cleaned.hasPrefix("[SIMULATED] ") {
             cleaned = String(cleaned.dropFirst("[SIMULATED] ".count))
         }
+        // Remove fenced code blocks (```...```) so TTS doesn't read raw code syntax.
+        cleaned = cleaned.replacingOccurrences(
+            of: #"```[\s\S]*?```"#,
+            with: "\n",
+            options: .regularExpression
+        )
+        // Convert Markdown links [label](url) to just label.
+        cleaned = cleaned.replacingOccurrences(
+            of: #"\[([^\]]+)\]\((https?://[^)\s]+)\)"#,
+            with: "$1",
+            options: .regularExpression
+        )
+        // Strip bare URLs so TTS doesn't spell out https://...
+        cleaned = cleaned.replacingOccurrences(
+            of: #"https?://\S+"#,
+            with: "",
+            options: .regularExpression
+        )
+        // Strip leading Markdown headings, blockquotes, and unordered bullet markers per line.
+        cleaned = cleaned.replacingOccurrences(
+            of: #"(?m)^\s{0,3}(?:#{1,6}\s+|>\s+|[-*•]\s+)"#,
+            with: "",
+            options: .regularExpression
+        )
+        // Strip inline emphasis/code delimiters (** __ ~~ `).
+        cleaned = cleaned.replacingOccurrences(
+            of: #"(\*\*|__|~~|`)"#,
+            with: "",
+            options: .regularExpression
+        )
+        // Collapse excessive whitespace while preserving paragraph breaks.
+        cleaned = cleaned.replacingOccurrences(
+            of: #"[ \t]{2,}"#,
+            with: " ",
+            options: .regularExpression
+        )
+        cleaned = cleaned.replacingOccurrences(
+            of: #"\n{3,}"#,
+            with: "\n\n",
+            options: .regularExpression
+        )
         return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Splits sanitized speech text into a fast first chunk (~65 chars) for low Time-To-First-Audio
+    /// followed by smooth ~180-char chunks along natural sentence/clause boundaries.
+    static func speechChunks(
+        from text: String,
+        firstChunkLimit: Int = 65,
+        followupChunkLimit: Int = 180
+    ) -> [String] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        guard trimmed.count > firstChunkLimit else { return [trimmed] }
+
+        let sentences = splitIntoSentenceUnits(trimmed)
+        var chunks: [String] = []
+        var current = ""
+
+        func currentLimit() -> Int {
+            chunks.isEmpty ? firstChunkLimit : followupChunkLimit
+        }
+
+        for sentence in sentences {
+            let pieces = splitOversizedUnit(sentence, limit: currentLimit())
+            for piece in pieces {
+                let limit = currentLimit()
+                if current.isEmpty {
+                    current = piece
+                } else {
+                    let separator = needsSpaceSeparator(between: current, and: piece) ? " " : ""
+                    if current.count + separator.count + piece.count <= limit {
+                        current += separator + piece
+                    } else {
+                        chunks.append(current)
+                        current = piece
+                    }
+                }
+            }
+        }
+
+        if !current.isEmpty {
+            chunks.append(current)
+        }
+        return chunks
+    }
+
+    private static func splitIntoSentenceUnits(_ text: String) -> [String] {
+        var units: [String] = []
+        var buffer = ""
+        let chars = Array(text)
+
+        for index in chars.indices {
+            let ch = chars[index]
+            if ch == "\n" {
+                let trimmed = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    units.append(trimmed)
+                }
+                buffer = ""
+                continue
+            }
+
+            buffer.append(ch)
+            let isStrongTerminator = ch == "。" || ch == "！" || ch == "？" || ch == "!" || ch == "?" || ch == "；" || ch == ";"
+            let isEnglishPeriodEnd: Bool = {
+                guard ch == "." else { return false }
+                let nextIndex = index + 1
+                guard nextIndex < chars.count else { return true }
+                let next = chars[nextIndex]
+                return next == " " || next == "\n" || next == "\t"
+            }()
+
+            if isStrongTerminator || isEnglishPeriodEnd {
+                let trimmed = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    units.append(trimmed)
+                }
+                buffer = ""
+            }
+        }
+
+        let remainder = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !remainder.isEmpty {
+            units.append(remainder)
+        }
+        return units
+    }
+
+    private static func splitOversizedUnit(_ unit: String, limit: Int) -> [String] {
+        guard unit.count > limit else { return [unit] }
+        let clauseDelimiters: Set<Character> = ["，", "、", ",", "：", ":"]
+        var results: [String] = []
+        var remaining = unit
+
+        while remaining.count > limit {
+            let prefix = remaining.prefix(limit)
+            var splitIndex: String.Index?
+            for idx in prefix.indices.reversed() {
+                let ch = prefix[idx]
+                if clauseDelimiters.contains(ch) {
+                    splitIndex = remaining.index(after: idx)
+                    break
+                }
+            }
+            if splitIndex == nil {
+                for idx in prefix.indices.reversed() {
+                    if prefix[idx] == " " {
+                        splitIndex = remaining.index(after: idx)
+                        break
+                    }
+                }
+            }
+            let cut = splitIndex ?? remaining.index(remaining.startIndex, offsetBy: limit)
+            let head = String(remaining[..<cut]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !head.isEmpty {
+                results.append(head)
+            }
+            remaining = String(remaining[cut...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        if !remaining.isEmpty {
+            results.append(remaining)
+        }
+        return results
+    }
+
+    private static func needsSpaceSeparator(between lhs: String, and rhs: String) -> Bool {
+        guard let last = lhs.last, let first = rhs.first else { return false }
+        return last.isASCII && first.isASCII && !last.isWhitespace && !first.isWhitespace
     }
 }

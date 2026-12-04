@@ -1,3 +1,4 @@
+import AudioToolbox
 import Foundation
 import XCTest
 @testable import Ember
@@ -39,13 +40,37 @@ final class ConversationVoiceControllerTests: XCTestCase {
 
     private final class StubAudioPlayer: ConversationAudioPlaying {
         var onFinished: (@MainActor () -> Void)?
+        var onPlaybackStarted: (@MainActor () -> Void)?
         var playError: Error?
         private(set) var playedPayloads: [Data] = []
+        private(set) var streamedChunks: [Data] = []
+        private(set) var streamBeginCount = 0
+        private(set) var streamFinishCount = 0
         private(set) var stopCount = 0
 
         func play(data: Data) throws {
             if let playError { throw playError }
             playedPayloads.append(data)
+            onPlaybackStarted?()
+        }
+
+        func beginStream(fileTypeHint: AudioFileTypeID) throws {
+            if let playError { throw playError }
+            streamBeginCount += 1
+        }
+
+        func appendStreamChunk(_ data: Data) throws {
+            if let playError { throw playError }
+            streamedChunks.append(data)
+            if streamedChunks.count == 1 {
+                onPlaybackStarted?()
+            }
+        }
+
+        func finishStream() throws {
+            if let playError { throw playError }
+            streamFinishCount += 1
+            playedPayloads.append(streamedChunks.reduce(Data(), +))
         }
 
         func stop() {
@@ -241,5 +266,68 @@ final class ConversationVoiceControllerTests: XCTestCase {
             LiveAudioClient.sanitizeTranscript("  <|speaker:1|>Hello <|pause|> world  "),
             "Hello  world"
         )
+    }
+
+    func testSanitizedSpeechTextCleansMarkdownAndUrls() {
+        let raw = """
+        ### 总结
+        - 请查看 **Fish Audio** 文档：[官方文档](https://fish.audio/docs)
+        - 版本 `0.1.0` 已上线，详情见 https://example.com/release
+
+        ```swift
+        print("hidden code")
+        ```
+        """
+        let cleaned = ConversationVoiceController.sanitizedSpeechText(from: raw)
+        XCTAssertTrue(cleaned.contains("总结"))
+        XCTAssertTrue(cleaned.contains("Fish Audio"))
+        XCTAssertTrue(cleaned.contains("官方文档"))
+        XCTAssertTrue(cleaned.contains("0.1.0"))
+        XCTAssertFalse(cleaned.contains("**"))
+        XCTAssertFalse(cleaned.contains("```"))
+        XCTAssertFalse(cleaned.contains("hidden code"))
+        XCTAssertFalse(cleaned.contains("https://"))
+    }
+
+    func testSpeechChunksProduceFastFirstChunkAndLargerFollowups() {
+        let longText = "第一句简短开场。第二句继续说明一些背景情况，方便我们验证分段逻辑是否自然。第三句则是一段稍微长一点的内容，用来测试后续分片能够合并到一百八十字左右，避免频繁切分导致停顿过多。第四句总结全文，确保所有句子都被完整保留下来。"
+        let chunks = ConversationVoiceController.speechChunks(from: longText)
+        XCTAssertGreaterThanOrEqual(chunks.count, 2)
+        XCTAssertLessThanOrEqual(chunks[0].count, 65)
+        XCTAssertTrue(chunks[0].hasPrefix("第一句简短开场。"))
+        XCTAssertEqual(chunks.joined(), longText)
+    }
+
+    func testSingleRequestStreamingPlaysProgressivelyAndCachesReplay() async throws {
+        let service = StubAudioService()
+        let player = StubAudioPlayer()
+        let controller = ConversationVoiceController(
+            service: service,
+            recorder: StubAudioRecorder(),
+            player: player,
+            userDefaults: makeIsolatedDefaults()
+        )
+
+        let text = "第一句先马上出声，让用户几乎立刻听到回复。第二句和第三句都在同一次流式请求里连续返回，彻底保证音色一致和语调连贯。"
+        controller.togglePlayback(messageID: "msg-stream", text: text)
+        try await Task.sleep(for: .milliseconds(60))
+
+        // Entire reply uses a single TTS request (no voice drift) and streams progressively.
+        XCTAssertEqual(controller.playbackState, .playing(messageID: "msg-stream"))
+        XCTAssertEqual(player.streamBeginCount, 1)
+        XCTAssertEqual(player.streamFinishCount, 1)
+        let firstCallCount = await service.synthesizedTexts.count
+        XCTAssertEqual(firstCallCount, 1)
+
+        // Finishing stream playback returns to idle synchronously.
+        player.onFinished?()
+        XCTAssertEqual(controller.playbackState, .idle)
+
+        // Replaying the same message plays immediately from in-memory cache (0 new API calls).
+        controller.togglePlayback(messageID: "msg-stream", text: text)
+        XCTAssertEqual(controller.playbackState, .playing(messageID: "msg-stream"))
+        let replayCallCount = await service.synthesizedTexts.count
+        XCTAssertEqual(replayCallCount, 1)
+        controller.stopPlayback()
     }
 }

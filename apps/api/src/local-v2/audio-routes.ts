@@ -296,6 +296,27 @@ export function createAudioRoutes(deps: AudioRouteDependencies): Hono<AppBinding
     }
 
     try {
+      if (typeof gateway.synthesizeStream === 'function') {
+        const streamed = await gateway.synthesizeStream(
+          {
+            text,
+            format,
+            ...(referenceId === undefined ? {} : { referenceId }),
+          },
+          c.req.raw.signal,
+        );
+
+        return new Response(streamed.stream, {
+          status: 200,
+          headers: {
+            'Content-Type': streamed.contentType,
+            'Cache-Control': 'no-store',
+            'X-Ember-Audio-Provider': streamed.provider,
+            'X-Ember-Audio-Simulated': String(streamed.simulated),
+          },
+        });
+      }
+
       const result = await gateway.synthesize(
         {
           text,

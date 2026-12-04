@@ -2,6 +2,18 @@ import XCTest
 
 @MainActor
 final class ConversationComposerErgonomicsUITests: XCTestCase {
+    func testTappingOutsideComposerDismissesKeyboardOnNewChatWithoutLosingDraft() {
+        assertTappingOutsideComposerDismissesKeyboard(
+            arguments: [
+                "--ember-mock-chat-tasks", "--ember-mock-chat-tasks-reset", "--ember-mock-empty-chat"
+            ]
+        )
+    }
+
+    func testTappingOutsideComposerDismissesKeyboardInConversationWithoutLosingDraft() {
+        assertTappingOutsideComposerDismissesKeyboard(arguments: ["--ember-start-conversation"])
+    }
+
     func testSendStopDraftPreservationAndTouchTargetsInConversation() {
         let app = XCUIApplication()
         launch(app, arguments: ["--ember-start-conversation", "--ember-mock-slow-reply"])
@@ -214,6 +226,35 @@ final class ConversationComposerErgonomicsUITests: XCTestCase {
         wait(for: [firstRemoved], timeout: 5)
         XCTAssertTrue(secondChip.exists, "Removing one chip must keep the remaining chip intact.")
         XCTAssertEqual(composer.value as? String, preservedDraft)
+    }
+
+    private func assertTappingOutsideComposerDismissesKeyboard(arguments: [String]) {
+        let app = XCUIApplication()
+        continueAfterFailure = false
+        launch(app, arguments: arguments)
+
+        let timeline = app.scrollViews["conversation-timeline"]
+        let composer = app.textFields["conversation-composer-input"]
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(timeline.waitForExistence(timeout: 10))
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+
+        composer.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        let draft = "Keep this draft"
+        composer.typeText(draft)
+
+        // The scroll view can extend under the composer. Tap above the input in window coordinates.
+        let window = app.windows.firstMatch
+        let transcriptMargin = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0))
+            .withOffset(CGVector(dx: -10, dy: composer.frame.minY - window.frame.minY - 72))
+        transcriptMargin.tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5), "Tapping the transcript must dismiss the keyboard.")
+        XCTAssertEqual(composer.value as? String, draft)
+
+        composer.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertEqual(composer.value as? String, draft)
     }
 
     private func launch(_ app: XCUIApplication, arguments: [String]) {

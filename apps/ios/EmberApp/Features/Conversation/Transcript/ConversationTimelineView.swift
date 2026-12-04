@@ -10,6 +10,7 @@ struct ConversationTimelineView: View {
     let replyPreparingText: LocalizedStringKey
     let replyStopText: LocalizedStringKey
     let emberMessageAuthorText: LocalizedStringKey
+    let onBackgroundTap: () -> Void
     var onRefresh: (() async -> Void)? = nil
     var topContentPadding: CGFloat = 18
 
@@ -127,6 +128,8 @@ struct ConversationTimelineView: View {
                     )
                 )
                 .scrollDismissesKeyboard(.interactively)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onBackgroundTap)
                 .modifier(OptionalRefreshableModifier(onRefresh: onRefresh))
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("conversation-timeline")

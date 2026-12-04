@@ -77,6 +77,7 @@ struct ConversationScreen<HeaderMenu: View, TopNotices: View>: View {
                 replyPreparingText: replyPreparingText,
                 replyStopText: replyStopText,
                 emberMessageAuthorText: emberMessageAuthorText,
+                onBackgroundTap: { composerIsFocused = false },
                 onRefresh: onRefresh,
                 topContentPadding: 94
             )

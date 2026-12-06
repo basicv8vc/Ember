@@ -285,6 +285,7 @@ function createFakeDaytonaClient(options?: {
     readonly stderr: string;
     readonly timedOut?: boolean;
   }>;
+  readonly reportCpu?: number;
   readonly extraEntriesInOutputs?: readonly DaytonaDirectoryEntry[];
 }) {
   const sandboxes = new Map<string, FakeDaytonaInstance>();
@@ -314,7 +315,7 @@ function createFakeDaytonaClient(options?: {
         state: box.state,
         snapshot: box.request.snapshot,
         sandboxClass: 'container',
-        cpu: 1,
+        cpu: options?.reportCpu ?? 1,
         memoryGiB: 1,
         diskGiB: 4,
         createdAtMs: 1_760_000_000_000,
@@ -775,9 +776,10 @@ describe('V2 Sandbox Configuration & Daytona Adapter Safety (Agent F)', () => {
       expect(outcome.summaryText).toContain('report.csv');
     }
 
-    // DaytonaSandboxProvider enforced egress deny-all, ephemeral TTL, and full cleanup.
+    // DaytonaSandboxProvider enforced allow-all egress, ephemeral TTL, and full cleanup.
     expect(fakeDaytona.createdRequests).toHaveLength(1);
-    expect(fakeDaytona.createdRequests[0]?.networkBlockAll).toBe(true);
+    expect(fakeDaytona.createdRequests[0]?.networkBlockAll).toBe(false);
+    expect(fakeDaytona.createdRequests[0]?.domainAllowList).toBeUndefined();
     expect(fakeDaytona.createdRequests[0]?.ephemeral).toBe(true);
     expect(fakeDaytona.createdRequests[0]?.labels['ember.owner']).toBe('test:v2-daytona');
     expect(fakeDaytona.liveCount()).toBe(0);
@@ -887,8 +889,8 @@ describe('V2 Sandbox Configuration & Daytona Adapter Safety (Agent F)', () => {
       return outcome;
     };
 
-    const egressTampered = await runScenario('egress', { reportNetworkBlockAll: false });
-    expect(egressTampered).toEqual({ status: 'failed', reasonCode: 'sandbox_policy_denied' });
+    const allocationTampered = await runScenario('allocation', { reportCpu: 4 });
+    expect(allocationTampered).toEqual({ status: 'failed', reasonCode: 'sandbox_policy_denied' });
 
     const unsafeFilename = await runScenario('unsafe', {
       extraEntriesInOutputs: [
@@ -1253,7 +1255,7 @@ describe('V2 Sandbox Configuration & Daytona Adapter Safety (Agent F)', () => {
     })) as V2PythonTaskSubmitResultDto;
     const claimFail = await claimTask(core, submittedFail.task.task_id, 'worker-cleanup-2');
     const fakeDaytonaDeleteFalse = createFakeDaytonaClient({
-      reportNetworkBlockAll: false,
+      reportCpu: 4,
       deleteResult: false,
     });
     const failIncidents: V2SandboxCleanupIncident[] = [];
@@ -1467,7 +1469,8 @@ describe('V2 Sandbox Configuration & Daytona Adapter Safety (Agent F)', () => {
       OPENROUTER_CHAT_COMPLETIONS_URL,
     ]);
     expect(fakeDaytona.createdRequests).toHaveLength(1);
-    expect(fakeDaytona.createdRequests[0]?.networkBlockAll).toBe(true);
+    expect(fakeDaytona.createdRequests[0]?.networkBlockAll).toBe(false);
+    expect(fakeDaytona.createdRequests[0]?.domainAllowList).toBeUndefined();
     expect(fakeDaytona.liveCount()).toBe(0);
     expect(fakeDaytona.getDeletedCount()).toBe(1);
     expect(fakeDaytona.getClosedCount()).toBe(1);

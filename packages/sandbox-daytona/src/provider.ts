@@ -75,6 +75,7 @@ interface DaytonaSandboxRecord {
   readonly tenantId: Id;
   readonly runId: Id;
   readonly snapshot: string;
+  readonly networkBlockAll: boolean;
   state: DaytonaRecordState;
   readonly requestedCpu: number;
   readonly requestedMemoryGiB: number;
@@ -253,6 +254,7 @@ export class DaytonaSandboxProvider implements SandboxProvider {
       tenantId: this.tenantId,
       runId: spec.runId,
       snapshot: this.snapshotName,
+      networkBlockAll: policy.blockAll,
       state: 'creating',
       requestedCpu: allocated.cpu,
       requestedMemoryGiB: allocated.memoryGiB,
@@ -669,17 +671,6 @@ export class DaytonaSandboxProvider implements SandboxProvider {
       throw new DomainError('POLICY_DENIED', 'unknown network policy id');
     }
 
-    if (
-      !policy.blockAll &&
-      policy.domainAllowList === undefined &&
-      policy.networkAllowList === undefined
-    ) {
-      throw new DomainError(
-        'POLICY_DENIED',
-        'an unblocked policy must declare at least one allow list',
-      );
-    }
-
     return policy;
   }
 
@@ -702,9 +693,7 @@ export class DaytonaSandboxProvider implements SandboxProvider {
       throw new DomainError('POLICY_DENIED', 'vendor allocated more resources than approved');
     }
 
-    const policy = this.defaultPolicyIsBlocking();
-
-    if (policy && info.networkBlockAll !== true) {
+    if (record.networkBlockAll && info.networkBlockAll !== true) {
       // Fail closed. An unverifiable egress policy is treated as an open one, because the
       // difference between "blocked" and "not reported" is exactly the difference between a
       // safe sandbox and a metadata-endpoint exfiltration path.
@@ -714,10 +703,6 @@ export class DaytonaSandboxProvider implements SandboxProvider {
     }
 
     record.diskGiB = info.diskGiB;
-  }
-
-  private defaultPolicyIsBlocking(): boolean {
-    return this.networkPolicies[this.defaultNetworkPolicyId]?.blockAll ?? true;
   }
 
   private async destroyQuietly(sandboxId: Id): Promise<void> {

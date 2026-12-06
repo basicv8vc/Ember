@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CONVERSATION_SYSTEM_PROMPT,
+  PYTHON_AGENT_SYSTEM_PROMPT,
   DEFAULT_DELEGATION_ACK_TEXT,
   DEFAULT_PYTHON_DELEGATION_ACK_TEXT,
   DELEGATE_NOTES_TOOL_NAME,
@@ -150,6 +151,8 @@ describe('B3-B1 controlled Python delegation and agent step gateway', () => {
     const names = DELEGATION_TOOLS.map((tool) => tool.function.name);
     expect(names).toEqual([DELEGATE_NOTES_TOOL_NAME, DELEGATE_PYTHON_TOOL_NAME]);
     expect(CONVERSATION_SYSTEM_PROMPT.length).toBeLessThanOrEqual(MODEL_LIMITS.systemPromptChars);
+    expect(PYTHON_AGENT_SYSTEM_PROMPT).toContain('internet access');
+    expect(PYTHON_AGENT_SYSTEM_PROMPT).toContain('pip');
   });
 
   it('neutralizes prior canned delegation acknowledgements in assistant history', async () => {

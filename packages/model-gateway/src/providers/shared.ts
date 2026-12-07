@@ -411,7 +411,7 @@ export const PYTHON_AGENT_TOOLS = Object.freeze([
     function: Object.freeze({
       name: RUN_PYTHON_TOOL_NAME,
       description:
-        'Execute a Python 3 script inside /home/daytona/ember with deny-all network access. Input files are in ./inputs/ and generated files to publish must be written to ./outputs/.',
+        'Execute a Python 3 script inside /home/daytona/ember. Outbound requests are subject to the sandbox network policy. Input files are in ./inputs/ and generated files to publish must be written to ./outputs/.',
       parameters: Object.freeze({
         type: 'object',
         additionalProperties: false,

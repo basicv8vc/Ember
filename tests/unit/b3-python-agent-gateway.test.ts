@@ -366,6 +366,7 @@ describe('B3-B1 controlled Python delegation and agent step gateway', () => {
     });
     const req1 = JSON.parse(withToolsStub.calls[0]!.init.body) as Record<string, unknown>;
     expect(req1['tools']).toEqual(PYTHON_AGENT_TOOLS);
+    expect(PYTHON_AGENT_TOOLS[0]?.function.description).toContain('sandbox network policy');
     expect(req1['tool_choice']).toBe('auto');
 
     const finalOnlyStub = stubFetch(() =>

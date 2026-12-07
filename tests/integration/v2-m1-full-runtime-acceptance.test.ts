@@ -1428,7 +1428,8 @@ describe('V2-M1 Full A+B+E+F Real Local Workerd Acceptance Matrix (F-1..F-23 & F
         providerJobHandle: handoffHandle,
       });
       const connection = new AbortController();
-      const handoffRes = await harness.fetchOverHttp(
+      // Dispatch to workerd directly so the outer Wrangler dev proxy cannot mask disconnects.
+      const handoffRes = await harness.fetch(
         `/v2/conversations/${tenant.conversationId}/messages/stream`,
         {
           method: 'POST',
@@ -1458,6 +1459,15 @@ describe('V2-M1 Full A+B+E+F Real Local Workerd Acceptance Matrix (F-1..F-23 & F
       );
       connection.abort();
       await reader.cancel().catch(() => undefined);
+
+      const handoffReason = await waitFor(async () => {
+        const snapshot = await inspectAgent(harness, tenant);
+        return (
+          snapshot.turns.find((turn) => turn.id === handoffReceipt.turn.turn_id)?.handoff_reason ??
+          null
+        );
+      });
+      expect(handoffReason).toBe('client_disconnect_handoff');
 
       const handoffCompleted = await waitFor(
         async () => {

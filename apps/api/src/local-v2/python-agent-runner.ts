@@ -199,6 +199,7 @@ function createDaytonaSandboxFactory(
       client,
       snapshot: 'daytona-small',
       sandboxClass: 'container',
+      defaultNetworkPolicyId: 'allow-all',
       owner,
       signal,
     });
@@ -595,7 +596,7 @@ export async function executeV2PythonAgentTask(
         cpuMilli: 1_000,
         memoryMiB: 1_024,
         maxLifetimeSec: DEFAULT_SANDBOX_LIFETIME_SEC,
-        networkPolicyId: 'deny-all',
+        networkPolicyId: 'allow-all',
       });
       sandboxId = created.sandboxId;
       await sandboxHandle.provider.waitReady(sandboxId, DEFAULT_READY_DEADLINE_MS);

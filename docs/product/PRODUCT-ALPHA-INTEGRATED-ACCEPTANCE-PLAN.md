@@ -96,23 +96,23 @@ Read this plan and the authority documents on startup/resume. Work in isolated b
 
 ## Parallel handoff and exit gates
 
-| Stage | Owner / handoff | Evidence required |
-| --- | --- | --- |
-| G1 — Latest fake staging | A → B/C/D/E/F | Approved isolated deploy; migration/health/auth/route smoke; V1 unchanged; exact version |
-| G2 — Integrated fake product | B/C/E/F → D | Physical iPhone and cloud-staging evidence for all five scenarios as supported; remaining real-only gaps explicit |
-| G3 — Provider readiness (parallel with G1/G2) | A + F → CTO/Founder | Reviewed real-LLM and real-Daytona implementation, local validation, separate bounded canary approval requests |
-| G4 — Real provider acceptance | A/B/C/E/F + D | Explicit approval before calls; real-model and real-sandbox evidence, budget/recovery/security constraints satisfied |
-| G5 — Founder Daily Use | D → CTO/Founder | Final integrated acceptance matrix, no blocking defects, agreed GO; no production cutover implied |
+| Stage                                         | Owner / handoff     | Evidence required                                                                                                    |
+| --------------------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| G1 — Latest fake staging                      | A → B/C/D/E/F       | Approved isolated deploy; migration/health/auth/route smoke; V1 unchanged; exact version                             |
+| G2 — Integrated fake product                  | B/C/E/F → D         | Physical iPhone and cloud-staging evidence for all five scenarios as supported; remaining real-only gaps explicit    |
+| G3 — Provider readiness (parallel with G1/G2) | A + F → CTO/Founder | Reviewed real-LLM and real-Daytona implementation, local validation, separate bounded canary approval requests       |
+| G4 — Real provider acceptance                 | A/B/C/E/F + D       | Explicit approval before calls; real-model and real-sandbox evidence, budget/recovery/security constraints satisfied |
+| G5 — Founder Daily Use                        | D → CTO/Founder     | Final integrated acceptance matrix, no blocking defects, agreed GO; no production cutover implied                    |
 
 G1 and G3 are parallel; G2 work starts with local fixtures while A deploys. Agents B/E/F and C should not wait for real-provider approval before doing fake integration. D begins reviewing delivered evidence immediately. No mandatory sequential PR chain beyond actual shared-code dependencies.
 
-| Scenario | Product-level acceptance |
-| --- | --- |
-| Remember my preference | Save explicitly, use later, inspect and delete; no unauthorized or duplicate memory |
-| Prepare my morning brief | User-authorized recurrence fires within its window, app closed, result visible |
-| Analyze data and deliver a file | Authorized delegation, bounded execution, progress and a valid downloadable artifact |
-| Follow up on something | Persistence across restart, permitted work, observable result, working cancellation |
-| Use the appropriate executor | Eligible work executes on ready authorized iPhone or allowed cloud alternative; otherwise truthful waiting; no silent uploads or duplicate effects |
+| Scenario                        | Product-level acceptance                                                                                                                           |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Remember my preference          | Save explicitly, use later, inspect and delete; no unauthorized or duplicate memory                                                                |
+| Prepare my morning brief        | User-authorized recurrence fires within its window, app closed, result visible                                                                     |
+| Analyze data and deliver a file | Authorized delegation, bounded execution, progress and a valid downloadable artifact                                                               |
+| Follow up on something          | Persistence across restart, permitted work, observable result, working cancellation                                                                |
+| Use the appropriate executor    | Eligible work executes on ready authorized iPhone or allowed cloud alternative; otherwise truthful waiting; no silent uploads or duplicate effects |
 
 ## Reporting
 

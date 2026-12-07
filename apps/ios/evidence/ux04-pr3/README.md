@@ -65,15 +65,15 @@ xcodebuild test-without-building \
 
 ## 4. Captured Real Simulator Screenshots
 
-| File | Device / Size | Appearance / Locale | Coverage |
-| --- | --- | --- | --- |
-| `chat-first-run-light.png` | `iPhone 16` (`393pt`) | Light · `en_US` | Monochrome header, `MOCK ONLY` pill, first-run headline, capability-aware starter cards, Composer, native Tab Bar |
-| `chat-first-run-375-zh-hans.png` | `iPhone SE (3rd gen)` (`375pt`) | Light · `zh-Hans` | Narrow-width Chinese first-run layout (`个人 AI 伙伴`, `多点生活，少点琐事。`, `可以从这里开始`) |
-| `chat-conversation-light.png` | `iPhone 16` (`393pt`) | Light · `en_US` | Active Chat conversation with `TaskActivityCard`, `OutcomeCard`, Composer, native Tab Bar |
-| `chat-conversation-dark.png` | `iPhone 16` (`393pt`) | Dark · `en_US` | Dark Mode `#111111` canvas, `#202020` composer, contrast & native Dark Tab Bar |
-| `chat-zh-hans.png` | `iPhone SE (3rd gen)` (`375pt`) | Light · `zh-Hans` | Active Chinese UI at `375pt` (`个人 AI 伙伴`, `给 Ember 发消息…`, `对话` / `任务`) |
-| `chat-dark-zh-hans-ax.png` | `iPhone 18 Pro` (`402pt`) | Dark · `zh-Hans` · `AXLarge` | Wrapped header with `MOCK ONLY` on line 2, `个人 AI 伙伴`, 44pt composer targets |
-| `chat-streaming-stop.png` | `iPhone 18 Pro` (`402pt`) | Light · `en_US` | Multi-line user bubble, timeline `Preparing MOCK reply...` + `44pt` Stop button, Composer Stop button |
+| File                             | Device / Size                   | Appearance / Locale          | Coverage                                                                                                          |
+| -------------------------------- | ------------------------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `chat-first-run-light.png`       | `iPhone 16` (`393pt`)           | Light · `en_US`              | Monochrome header, `MOCK ONLY` pill, first-run headline, capability-aware starter cards, Composer, native Tab Bar |
+| `chat-first-run-375-zh-hans.png` | `iPhone SE (3rd gen)` (`375pt`) | Light · `zh-Hans`            | Narrow-width Chinese first-run layout (`个人 AI 伙伴`, `多点生活，少点琐事。`, `可以从这里开始`)                  |
+| `chat-conversation-light.png`    | `iPhone 16` (`393pt`)           | Light · `en_US`              | Active Chat conversation with `TaskActivityCard`, `OutcomeCard`, Composer, native Tab Bar                         |
+| `chat-conversation-dark.png`     | `iPhone 16` (`393pt`)           | Dark · `en_US`               | Dark Mode `#111111` canvas, `#202020` composer, contrast & native Dark Tab Bar                                    |
+| `chat-zh-hans.png`               | `iPhone SE (3rd gen)` (`375pt`) | Light · `zh-Hans`            | Active Chinese UI at `375pt` (`个人 AI 伙伴`, `给 Ember 发消息…`, `对话` / `任务`)                                |
+| `chat-dark-zh-hans-ax.png`       | `iPhone 18 Pro` (`402pt`)       | Dark · `zh-Hans` · `AXLarge` | Wrapped header with `MOCK ONLY` on line 2, `个人 AI 伙伴`, 44pt composer targets                                  |
+| `chat-streaming-stop.png`        | `iPhone 18 Pro` (`402pt`)       | Light · `en_US`              | Multi-line user bubble, timeline `Preparing MOCK reply...` + `44pt` Stop button, Composer Stop button             |
 
 ## 5. Known Limitations / Remaining Items
 

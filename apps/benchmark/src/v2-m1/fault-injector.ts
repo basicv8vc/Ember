@@ -334,6 +334,7 @@ export class V2FaultInjector {
     if (server !== null) {
       await new Promise<void>((resolve) => {
         server.close(() => resolve());
+        server.closeAllConnections();
       });
     }
   }

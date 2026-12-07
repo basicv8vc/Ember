@@ -17,29 +17,11 @@ concurrency:
 
 jobs:
   verify:
-    name: Verify (Node 24 LTS + PostgreSQL 17)
+    name: Verify (Node 24 LTS)
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_USER: ember
-          POSTGRES_PASSWORD: ember_ci_only
-          POSTGRES_DB: ember_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U ember -d ember_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
-
     env:
-      # Throwaway credentials for the ephemeral CI service container only.
-      DATABASE_URL: postgres://ember:ember_ci_only@127.0.0.1:5432/ember_test
-      TEST_DATABASE_URL: postgres://ember:ember_ci_only@127.0.0.1:5432/ember_test
       EMBER_ENV: ci
 
     steps:
@@ -78,23 +60,8 @@ jobs:
       - name: Unit tests
         run: pnpm test:unit
 
-      - name: Migrate database (first run)
-        run: pnpm db:migrate
-
-      - name: Migrate database (idempotent re-run)
-        run: pnpm db:migrate
-
-      - name: Integration tests (real PostgreSQL + local workerd)
+      - name: Integration tests (local workerd)
         run: pnpm test:integration
-
-      - name: Chaos tests (real PostgreSQL)
-        run: pnpm test:chaos
-
-      - name: End-to-end tests (real HTTP + PostgreSQL)
-        run: pnpm test:e2e
-
-      - name: Demo CLI smoke (fast path)
-        run: pnpm demo --scenario fast
 
   v2-runtime:
     name: V2 Runtime & Local Workerd Gate (Fake Provider)

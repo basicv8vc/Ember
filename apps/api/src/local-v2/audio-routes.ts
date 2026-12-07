@@ -44,8 +44,11 @@ function parseByokApiKey(rawHeader: string | undefined): string | null {
   if (rawHeader === undefined) return null;
   const trimmed = rawHeader.trim();
   if (trimmed.length === 0 || trimmed.length > MAX_BYOK_API_KEY_LENGTH) return null;
-  // Reject control characters / CR / LF to prevent header injection.
-  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  // Reject ASCII control characters to prevent header injection.
+  for (const character of trimmed) {
+    const code = character.charCodeAt(0);
+    if (code < 0x20 || code === 0x7f) return null;
+  }
   return trimmed;
 }
 
@@ -389,13 +392,13 @@ export function createAudioRoutes(deps: AudioRouteDependencies): Hono<AppBinding
 
     let upstreamRes: Response & { webSocket?: WebSocket & { accept(): void } };
     try {
-      upstreamRes = (await fetch(`${baseUrl}/v1/tts/live`, {
+      upstreamRes = await fetch(`${baseUrl}/v1/tts/live`, {
         headers: {
           Upgrade: 'websocket',
           Authorization: `Bearer ${apiKey}`,
           model: ttsModel,
         },
-      })) as Response & { webSocket?: WebSocket & { accept(): void } };
+      });
     } catch {
       return respondAudioError(c, 502, 'AUDIO_UPSTREAM_ERROR', 'Failed to connect to Fish Audio');
     }
@@ -473,8 +476,7 @@ export function createAudioRoutes(deps: AudioRouteDependencies): Hono<AppBinding
     upstreamWs.addEventListener('message', (event) => {
       if (closed) return;
       if (!(event.data instanceof ArrayBuffer) && !(event.data instanceof Uint8Array)) return;
-      const bytes =
-        event.data instanceof Uint8Array ? event.data : new Uint8Array(event.data);
+      const bytes = event.data instanceof Uint8Array ? event.data : new Uint8Array(event.data);
       let decoded: unknown;
       try {
         decoded = decodeFishMsgpack(bytes);

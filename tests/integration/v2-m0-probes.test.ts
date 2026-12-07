@@ -76,7 +76,12 @@ describe('V2-M0-D Probes (Integration)', () => {
     expect(nearColocated.isApprovedM0Contract).toBe(true);
     expect(nearColocated.successCount).toBe(3);
     expect(nearColocated.errorCount).toBe(0);
-    expect(nearColocated.withinTargetAck250msP95).toBe(true);
-    expect(nearColocated.withinTargetRuntime200msP95).toBe(true);
+    expect(nearColocated.withinTargetAck250msP95, `ACK P95: ${nearColocated.ackMs.p95Ms} ms`).toBe(
+      true,
+    );
+    expect(
+      nearColocated.withinTargetRuntime200msP95,
+      `Runtime overhead P95: ${nearColocated.runtimeOverheadMs.p95Ms} ms`,
+    ).toBe(true);
   });
 });

@@ -3,6 +3,7 @@
 Verified on commit `f04725bbe747443f8aed6f2e593e99687236468e` (`feat/ios-nav02-sidebar-directory`), and additionally verified in a clean temporary local merge (`PR #287 @ 9b407260eddc30ff717373a3d083a23a8d4dc46e` + `PR #284 @ f04725bbe747443f8aed6f2e593e99687236468e`).
 
 ## Review P1 / P2 Fixes & Spot-Check Verification
+
 - **P1 — Discoverable & Assistive-Tech Accessible Sidebar Entry (without top-left toggle buttons):**
   - Preserved the clean monochrome header (`ConversationScreen.swift` untouched; `TaskInboxView.swift` keeps `tasks-open-schedules` in `.topBarLeading`).
   - Discreet monochrome left-edge pull cue pill (`ember-sidebar-edge-hint`, `3pt × 36pt` at `padding(.leading, 3)`, fading `(1 - progress)`, `.allowsHitTesting(false)`, `.accessibilityHidden(true)`).
@@ -34,6 +35,7 @@ Verified on commit `f04725bbe747443f8aed6f2e593e99687236468e` (`feat/ios-nav02-s
      - Total: **15/15 passed** (`** TEST SUCCEEDED **`)
 
 ## Screenshots
+
 - `01-sidebar-chat-light-402pt.png` — Light Mode, EN, `iPhone 18 Pro` (`f04725b`)
 - `02-sidebar-tasks-light-402pt.png` — Light Mode, EN, `iPhone 18 Pro` (`f04725b`)
 - `03-sidebar-chat-dark-zhhans-axlarge-402pt.png` — System Dark Mode, `zh-Hans`, `AXLarge`, `iPhone 18 Pro` (`bbda443`, UI unchanged in `f04725b`)

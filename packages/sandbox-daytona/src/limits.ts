@@ -159,6 +159,10 @@ export interface DaytonaNetworkPolicy {
 
 export const DAYTONA_NETWORK_POLICIES: Readonly<Record<string, DaytonaNetworkPolicy>> =
   Object.freeze({
+    'allow-all': Object.freeze({
+      id: 'allow-all',
+      blockAll: false,
+    }),
     'deny-all': Object.freeze({
       id: 'deny-all',
       blockAll: true,

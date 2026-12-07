@@ -780,7 +780,11 @@ describe('Agent E — V2 proactive schedules runtime', () => {
     await h.runAlarm();
     const env1 = h.agentTaskQueue.sent[0]!;
     const worker1 = randomUUID();
-    const claim1 = await h.core.claimDurableWork({ envelope: env1, workerId: worker1, leaseMs: 30_000 });
+    const claim1 = await h.core.claimDurableWork({
+      envelope: env1,
+      workerId: worker1,
+      leaseMs: 30_000,
+    });
     if (claim1.kind !== 'claimed') throw new Error('expected claimed');
 
     const failCommit = await h.core.commitDurableResult({
@@ -855,7 +859,11 @@ describe('Agent E — V2 proactive schedules runtime', () => {
     await h.runAlarm();
     const env2 = h.agentTaskQueue.sent[1]!;
     const worker2 = randomUUID();
-    const claim2 = await h.core.claimDurableWork({ envelope: env2, workerId: worker2, leaseMs: 30_000 });
+    const claim2 = await h.core.claimDurableWork({
+      envelope: env2,
+      workerId: worker2,
+      leaseMs: 30_000,
+    });
     if (claim2.kind !== 'claimed') throw new Error('expected claimed');
 
     // Advance past PROACTIVE_TASK_DEADLINE_MS (300_000 ms) so DO alarm converges the timed-out task

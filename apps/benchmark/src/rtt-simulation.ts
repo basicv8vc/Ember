@@ -140,12 +140,33 @@ export async function runRttSimulation(
   const probe = await startLocalWorkerdProbe();
 
   try {
-    await probe.fetch('/budget-do/reset', { budgetKey: 'rtt-global', capMicroUsd: 100_000_000 });
-    await probe.fetch('/do/normal_turn_prepare', { agentKey: 'rtt-warm', id: 'w' });
-    await probe.fetch('/do/mark_attempt_sent', { agentKey: 'rtt-warm', id: 'w' });
-    await probe.fetch('/do/budget_sync_commit', { agentKey: 'rtt-warm', id: 'w' });
-    await probe.fetch('/d1/recovery_register', { agentKey: 'rtt-warm', generation: 1 });
-    await probe.fetch('/d1/recovery_confirm', { agentKey: 'rtt-warm' });
+    const budget = { budgetKey: 'rtt-global', capMicroUsd: 100_000_000 };
+    const warmGrant = { budgetKey: budget.budgetKey, grantId: 'rtt-warm' };
+    const warmTurn = { agentKey: 'rtt-warm', id: 'w' };
+    // Warm every joint-seam operation before recording the near-region latency samples.
+    const warmup = [
+      ['/budget-do/reset', budget],
+      ['/budget-do/reserve', { ...warmGrant, reserveMicroUsd: 5_000 }],
+      ['/d1/recovery_register', { agentKey: warmTurn.agentKey, generation: 1 }],
+      ['/d1/recovery_confirm', { agentKey: warmTurn.agentKey }],
+      ['/do/normal_turn_prepare', warmTurn],
+      ['/budget-do/authorize', warmGrant],
+      ['/do/mark_attempt_sent', warmTurn],
+      ['/do/budget_sync_commit', warmTurn],
+      ['/budget-do/settle', { ...warmGrant, actualMicroUsd: 1_200 }],
+      ['/budget-do/reset', budget],
+    ] as const;
+    for (const [pathname, body] of warmup) {
+      const result = await callChecked(probe, pathname, body);
+      if (
+        !result.ok ||
+        result.approved === false ||
+        result.registered === false ||
+        result.confirmed === false
+      ) {
+        throw new Error(`RTT simulation warmup failed: ${pathname}`);
+      }
+    }
 
     const modes: readonly RttArchitectureMode[] = [
       'simplified_2_rpc_local_check',

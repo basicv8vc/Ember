@@ -87,7 +87,9 @@ const B1_DURABLE_TIMING = {
 // calls and use larger scripted amounts to exercise the actual overage path.
 const SIMULATED_RESERVATION_MICRO_USD = 250;
 const SSE_MAX_BUFFERED_BYTES = 32 * 1024;
+const SSE_HEARTBEAT_INTERVAL_MS = 5_000;
 const SSE_ENCODER = new TextEncoder();
+const SSE_HEARTBEAT_FRAME = SSE_ENCODER.encode(': keepalive\n\n');
 
 interface LocalWorkerContext {
   waitUntil(work: Promise<void>): void;
@@ -594,7 +596,17 @@ export function createLocalV2EdgeWorker(deps: LocalV2EdgeDependencies) {
           );
           const receipt = B1SendMessageReceiptSchema.parse(outcome.receipt);
           const disconnect = new AbortController();
-          const detach = () => disconnect.abort();
+          let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+          const stopHeartbeat = () => {
+            if (heartbeatTimer !== undefined) {
+              clearInterval(heartbeatTimer);
+              heartbeatTimer = undefined;
+            }
+          };
+          const detach = () => {
+            stopHeartbeat();
+            disconnect.abort();
+          };
           c.req.raw.signal.addEventListener('abort', detach, { once: true });
           if (c.req.raw.signal.aborted) detach();
 
@@ -602,18 +614,28 @@ export function createLocalV2EdgeWorker(deps: LocalV2EdgeDependencies) {
           const bodyStream = new ReadableStream<Uint8Array>(
             {
               start(controller) {
-                const emit: InteractiveExecution['emit'] = (event, data) => {
-                  if (disconnect.signal.aborted) return;
-                  const frame = encodeSse(event, data);
+                const enqueueFrame = (frame: Uint8Array): void => {
+                  if (disconnect.signal.aborted || readerCancelled) return;
                   if ((controller.desiredSize ?? 0) < frame.byteLength) {
                     detach();
                     return;
                   }
-                  controller.enqueue(frame);
+                  try {
+                    controller.enqueue(frame);
+                  } catch {
+                    detach();
+                  }
+                };
+                const emit: InteractiveExecution['emit'] = (event, data) => {
+                  enqueueFrame(encodeSse(event, data));
                 };
 
-                if (!disconnect.signal.aborted)
-                  controller.enqueue(encodeSse('turn.accepted', receipt));
+                if (!disconnect.signal.aborted) enqueueFrame(encodeSse('turn.accepted', receipt));
+                if (outcome.kind !== 'replay' && !disconnect.signal.aborted) {
+                  heartbeatTimer = setInterval(() => {
+                    enqueueFrame(SSE_HEARTBEAT_FRAME);
+                  }, SSE_HEARTBEAT_INTERVAL_MS);
+                }
                 const work =
                   outcome.kind === 'replay'
                     ? Promise.resolve()
@@ -650,6 +672,7 @@ export function createLocalV2EdgeWorker(deps: LocalV2EdgeDependencies) {
                     );
                   })
                   .finally(() => {
+                    stopHeartbeat();
                     c.req.raw.signal.removeEventListener('abort', detach);
                     // cancel() already closes the readable side.
                     if (!readerCancelled) controller.close();

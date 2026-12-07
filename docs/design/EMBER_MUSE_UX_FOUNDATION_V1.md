@@ -9,14 +9,14 @@
 
 The Founder supplied seven stills of a Muse app walkthrough on 2026-11-22. We use them as **visual and interaction references**, not a source of truth for implementation details.
 
-| Screenshot observation | Design implication | Not proven by the stills |
-| --- | --- | --- |
-| Chat uses understated, similarly toned user and assistant bubbles, with a restrained background. | Make conversational turns legible without saturated color blocks. | Exact Muse color values, accessibility contrast, or layout internals. |
-| Bottom rounded floating bar shows Chat, Feed, Ideas, Goals, Library; selected item is highlighted. | Separate high-frequency pinned destinations from the complete catalog. | Whether any destination is persistently customizable for every user. |
+| Screenshot observation                                                                                                         | Design implication                                                        | Not proven by the stills                                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Chat uses understated, similarly toned user and assistant bubbles, with a restrained background.                               | Make conversational turns legible without saturated color blocks.         | Exact Muse color values, accessibility contrast, or layout internals.                            |
+| Bottom rounded floating bar shows Chat, Feed, Ideas, Goals, Library; selected item is highlighted.                             | Separate high-frequency pinned destinations from the complete catalog.    | Whether any destination is persistently customizable for every user.                             |
 | In the transcript, a user requests "Remove the tab bar" and then "Reset to normal"; agent replies as if it made these changes. | User-directed, reversible presentation is a compelling interaction model. | Persistent server-side settings, actual tool authorization, or effects beyond the filmed states. |
-| Sidebar groups TABS and SPACES; shows a search field and settings/create affordances. | A full navigational directory can coexist with a minimal bottom bar. | Spaces' underlying schema/runtime or automatic creation semantics. |
-| Memory Bank is a photo grid and Round Analysis is a specialized analytics view. | Some deliverables deserve dedicated, purpose-built surfaces. | Ember's existing Personal Memory data being equivalent to Muse's Memory Bank Space. |
-| Agent avatar appears near the header; a transient "Resetting sidebar" status appears around it. | Agent activity can be shown as small, contextual, trustworthy feedback. | Whether that activity is server-confirmed or durable. |
+| Sidebar groups TABS and SPACES; shows a search field and settings/create affordances.                                          | A full navigational directory can coexist with a minimal bottom bar.      | Spaces' underlying schema/runtime or automatic creation semantics.                               |
+| Memory Bank is a photo grid and Round Analysis is a specialized analytics view.                                                | Some deliverables deserve dedicated, purpose-built surfaces.              | Ember's existing Personal Memory data being equivalent to Muse's Memory Bank Space.              |
+| Agent avatar appears near the header; a transient "Resetting sidebar" status appears around it.                                | Agent activity can be shown as small, contextual, trustworthy feedback.   | Whether that activity is server-confirmed or durable.                                            |
 
 Do **not** commit or copy the Founder's screenshots into the repository; they are references provided in conversation, not assets licensed for Ember.
 
@@ -68,14 +68,14 @@ Spaces is an exploratory **post-V1** product surface, not a hidden requirement f
 
 Prefer semantic, adaptive system colors first; the following are **design reference values, not hard-coded final replacements**:
 
-| Role | Light reference | Dark reference | Implementation guidance |
-| --- | --- | --- | --- |
-| Canvas | warm porcelain #FAF7F5 | charcoal #191817 | Adaptive semantic background, not a single always-light RGB |
-| Conversation surface | warm gray #EAE5E2 | raised charcoal #292725 | Low saturation; distinct enough from canvas for conversation boundaries |
-| Primary text | charcoal #302C2A | soft white #F4F1EF | Validate normal-text contrast at 4.5:1 minimum |
-| Secondary text | muted brown-gray #6A6461 | muted light gray #BBB4B0 | Use system secondary where it preserves legibility |
-| Ember accent | terracotta #C66A3A | warm amber #E8874A | Reserve for Agent identity, selected emphasis and genuine actions |
-| Warning/error | semantic amber/red | semantic amber/red | Preserve actual severity, do not make errors disappear into neutral palette |
+| Role                 | Light reference          | Dark reference           | Implementation guidance                                                     |
+| -------------------- | ------------------------ | ------------------------ | --------------------------------------------------------------------------- |
+| Canvas               | warm porcelain #FAF7F5   | charcoal #191817         | Adaptive semantic background, not a single always-light RGB                 |
+| Conversation surface | warm gray #EAE5E2        | raised charcoal #292725  | Low saturation; distinct enough from canvas for conversation boundaries     |
+| Primary text         | charcoal #302C2A         | soft white #F4F1EF       | Validate normal-text contrast at 4.5:1 minimum                              |
+| Secondary text       | muted brown-gray #6A6461 | muted light gray #BBB4B0 | Use system secondary where it preserves legibility                          |
+| Ember accent         | terracotta #C66A3A       | warm amber #E8874A       | Reserve for Agent identity, selected emphasis and genuine actions           |
+| Warning/error        | semantic amber/red       | semantic amber/red       | Preserve actual severity, do not make errors disappear into neutral palette |
 
 Current code uses EmberDesignTokens.groupedBackground, cardBackground, emberMarkTint, emberSoftSurface and minTapTarget (44pt). Extend these **incrementally** with semantic roles rather than replacing every surface throughout the application in one PR.
 
@@ -94,15 +94,15 @@ Current code uses EmberDesignTokens.groupedBackground, cardBackground, emberMark
 
 Use a **hybrid conversation layout**:
 
-| Content type | Presentation | Truth / accessibility |
-| --- | --- | --- |
-| User turn | Right-aligned soft-tinted neutral bubble, normal primary text; visible speaker label optional, VoiceOver role required. | Preserve pending, unknown-ACK and confirmed delivery distinctions. |
-| Short / normal Agent reply | Left-aligned soft neutral bubble, subtly distinct from user turn; avoid an expensive branded gradient or thick border. | Preserve message ID, streaming behavior and accessible speaker label. |
-| Long-form Agent writing | Readable markdown in the conversation with calm paragraph rhythm; optional dedicated reading view later, not in PR 3. | Avoid forced fixed-height bubble or truncated response; preserve selection/copy. |
-| Live execution / activity | Small contextual row or expandable Activity surface, **only when backed by actual state/event**. | Never invent step count, percent, ETA, or completion. |
-| Task reference | Structured actionable Task card, using server-authoritative state and existing route. | Preserve task identity, approvals, and access controls. |
-| Result/artifact | Result-first delivery card and existing artifact access. | Preserve server-authored content and file permissions. |
-| Retry/failed/unknown | Clear calm recovery panel separated from successful replies. | Preserve UX-03 idempotency, non-automatic resends and accurate status. |
+| Content type               | Presentation                                                                                                            | Truth / accessibility                                                            |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| User turn                  | Right-aligned soft-tinted neutral bubble, normal primary text; visible speaker label optional, VoiceOver role required. | Preserve pending, unknown-ACK and confirmed delivery distinctions.               |
+| Short / normal Agent reply | Left-aligned soft neutral bubble, subtly distinct from user turn; avoid an expensive branded gradient or thick border.  | Preserve message ID, streaming behavior and accessible speaker label.            |
+| Long-form Agent writing    | Readable markdown in the conversation with calm paragraph rhythm; optional dedicated reading view later, not in PR 3.   | Avoid forced fixed-height bubble or truncated response; preserve selection/copy. |
+| Live execution / activity  | Small contextual row or expandable Activity surface, **only when backed by actual state/event**.                        | Never invent step count, percent, ETA, or completion.                            |
+| Task reference             | Structured actionable Task card, using server-authoritative state and existing route.                                   | Preserve task identity, approvals, and access controls.                          |
+| Result/artifact            | Result-first delivery card and existing artifact access.                                                                | Preserve server-authored content and file permissions.                           |
+| Retry/failed/unknown       | Clear calm recovery panel separated from successful replies.                                                            | Preserve UX-03 idempotency, non-automatic resends and accurate status.           |
 
 No global auto-generated "thinking" ticker from arbitrary strings. Do not show a fake success bubble for a navigation action before it actually succeeds.
 
@@ -117,14 +117,14 @@ Preserve: existing accessibility IDs, Smart Scrolling UX-02, Unknown ACK / SSE p
 
 ## 7. Small PR delivery order
 
-| Milestone | Owner boundary / file impact | Acceptance |
-| --- | --- | --- |
-| UX-FDN-00: this design freeze proposal | docs/design only; no Swift change. | Founder + UI/UX Lead direction agreed; deviations documented. |
-| UX-04 PR 3: Conversation Presentation | ConversationTimelineView and focused style/tests; update only needed shared tokens/localizations. **No navigation shell edits.** | Distinct user/Agent turns; long content readable; reliable status/recovery; 320/375/393pt, dark, zh-Hans, AX, screenshot comparisons. |
-| NAV-01: Floating two-tab shell | LiveConversationHost and new isolated navigation view. **No transcript renderer edits.** | Chat/Tasks routes, badges, back stack, keyboard, VoiceOver and sign-out unchanged; native-safe-area behavior. |
-| NAV-02: Sidebar directory | New Sidebar view + minimal host wiring. | Chat, Tasks, Memory, Schedules actual routes; 320pt and AX; V1 unavailable and MOCK disclosure; no empty Spaces tab. |
-| NAV-03: Reversible manual pinning | Small local navigation-preference state + settings UI only. | Pin/unpin eligible items, reset to default, survives relaunch, cannot lose Chat access, tests. |
-| Later: natural-language nav settings / Spaces | Product + authorization design required first. | Typed, auditable, reversible, capability-aware operations; real user-value pilot. |
+| Milestone                                     | Owner boundary / file impact                                                                                                     | Acceptance                                                                                                                            |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| UX-FDN-00: this design freeze proposal        | docs/design only; no Swift change.                                                                                               | Founder + UI/UX Lead direction agreed; deviations documented.                                                                         |
+| UX-04 PR 3: Conversation Presentation         | ConversationTimelineView and focused style/tests; update only needed shared tokens/localizations. **No navigation shell edits.** | Distinct user/Agent turns; long content readable; reliable status/recovery; 320/375/393pt, dark, zh-Hans, AX, screenshot comparisons. |
+| NAV-01: Floating two-tab shell                | LiveConversationHost and new isolated navigation view. **No transcript renderer edits.**                                         | Chat/Tasks routes, badges, back stack, keyboard, VoiceOver and sign-out unchanged; native-safe-area behavior.                         |
+| NAV-02: Sidebar directory                     | New Sidebar view + minimal host wiring.                                                                                          | Chat, Tasks, Memory, Schedules actual routes; 320pt and AX; V1 unavailable and MOCK disclosure; no empty Spaces tab.                  |
+| NAV-03: Reversible manual pinning             | Small local navigation-preference state + settings UI only.                                                                      | Pin/unpin eligible items, reset to default, survives relaunch, cannot lose Chat access, tests.                                        |
+| Later: natural-language nav settings / Spaces | Product + authorization design required first.                                                                                   | Typed, auditable, reversible, capability-aware operations; real user-value pilot.                                                     |
 
 UX-04 PR 3 and NAV-01 may be implemented in parallel **after this freeze is accepted** if Agent A owns ConversationTimelineView/style and Agent B owns the navigation host/new component; coordinate shared DesignTokens.xcstrings changes and rebase after first merge. NAV-02 depends on NAV-01. Keep #281 budget/schema migration work isolated.
 

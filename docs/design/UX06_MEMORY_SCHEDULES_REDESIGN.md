@@ -10,31 +10,31 @@
 
 ## Executive Summary
 
-**Product Philosophy:** *Remember what matters. Show what's next.*
+**Product Philosophy:** _Remember what matters. Show what's next._
 
-Today, both [`PersonalMemorySheetView.swift`](../../apps/ios/EmberApp/Features/Memory/PersonalMemorySheetView.swift) and [`ProactiveSchedulesSheetView.swift`](../../apps/ios/EmberApp/Features/Schedules/ProactiveSchedulesSheetView.swift) open with **developer-oriented creation forms at the top of the screen**, pushing the user's saved memories and existing schedules below the fold. On a `320pt` iPhone SE or with large Dynamic Type, a user opening Memory or Schedules to check *"What does Ember remember about me?"* or *"What will Ember do next?"* must scroll past segmented pickers, text inputs, and date pickers before seeing any personal content.
+Today, both [`PersonalMemorySheetView.swift`](../../apps/ios/EmberApp/Features/Memory/PersonalMemorySheetView.swift) and [`ProactiveSchedulesSheetView.swift`](../../apps/ios/EmberApp/Features/Schedules/ProactiveSchedulesSheetView.swift) open with **developer-oriented creation forms at the top of the screen**, pushing the user's saved memories and existing schedules below the fold. On a `320pt` iPhone SE or with large Dynamic Type, a user opening Memory or Schedules to check _"What does Ember remember about me?"_ or _"What will Ember do next?"_ must scroll past segmented pickers, text inputs, and date pickers before seeing any personal content.
 
 This proposal shifts both sheets from **form-first** to **content-first** while:
 
 1. **Zero new backend capabilities or API contracts:** Reuses existing `PersonalMemoryContracts.swift`, `PersonalMemoryStore.swift`, `ProactiveScheduleContracts.swift`, and `ProactiveScheduleStore.swift`.
 2. **Strict truthfulness:** Never fabricates inferred memories, next execution times, task completion for in-flight `once` triggers, cloud execution guarantees in `MOCK ONLY` / V1 modes, or exact chat scroll claims.
-3. **Calm, native SwiftUI language (coordinated with UX-04 / PR `#274`):** Aligns with Agent A's *Warm, Quiet, Competent* Chat redesign (`docs/design/UX04_CHAT_EXPERIENCE_REDESIGN.md`, PR `#274`) and `EmberDesignTokens` — clean typography, reduced card density (single-surface `16pt` cards with soft inline result wells rather than nested bordered boxes), **`≥44×44pt` touch targets**, `ViewThatFits` narrow-width adaptation at `320pt`, hidden raw internal `key` strings on Memory cards, and preserved V1 `.endpointNotReady` and `MockOnlyBanner` honesty. Note that UX-04 moves the Chat-tab entry points for Memory and Schedules into the compact `⋯` header menu (complementing the `Tasks`-tab toolbar button), so these redesigned sheets act as focused, content-first destinations.
+3. **Calm, native SwiftUI language (coordinated with UX-04 / PR `#274`):** Aligns with Agent A's _Warm, Quiet, Competent_ Chat redesign (`docs/design/UX04_CHAT_EXPERIENCE_REDESIGN.md`, PR `#274`) and `EmberDesignTokens` — clean typography, reduced card density (single-surface `16pt` cards with soft inline result wells rather than nested bordered boxes), **`≥44×44pt` touch targets**, `ViewThatFits` narrow-width adaptation at `320pt`, hidden raw internal `key` strings on Memory cards, and preserved V1 `.endpointNotReady` and `MockOnlyBanner` honesty. Note that UX-04 moves the Chat-tab entry points for Memory and Schedules into the compact `⋯` header menu (complementing the `Tasks`-tab toolbar button), so these redesigned sheets act as focused, content-first destinations.
 
 ---
 
 ## Before / After Structural Comparison
 
-| Surface | Before (`main` @ `f37ffc6`) | After (UX-06 Proposal) |
-| --- | --- | --- |
-| **Memory Sheet Top** | Subtitle → inline `composerCard` (~220pt tall: Type picker + multiline TextField + char count + Save) → Saved list below | Toolbar `+ Add` + `Close` → environment-accurate subtitle → **Saved Memory list first** (Empty / Loading / Error / Items) |
-| **Memory Creation** | Always occupies top ~220pt above saved items | Secondary entry (`+ Add` in toolbar; primary CTA in Empty state) opens a focused modal `AddMemorySheet` |
-| **Memory Row Content** | Shows `[Preference/Fact pill] [monospaced raw key] [pencil] [trash]`, content, `source · updatedAt`; small icon buttons without `44×44pt` min frame | **Hides raw `key` from primary card**; shows `[Preference/Fact pill]`, **`44×44pt` Edit/Delete actions**, readable `content`, truthful `source · updatedAt` |
-| **Memory Copy Honesty** | Empty state refers to `"Add a preference or fact above..."` | Empty state refers to `"Add Memory"`; subtitle and delete alert remain explicit that editing/deleting only affects future conversations and never alters past chat history |
-| **Schedules Sheet Top** | Subtitle → tall `composerCard` (~360–420pt: Kind + Title + Prompt + Frequency + DatePicker + 4 preset chips + Timezone + Create) → flat schedule list below | Toolbar `+ New` + `Close` → environment-honest subtitle → **Existing Schedules first**, grouped lightly by **Active ("Up next")**, **Paused**, and **Recent History** |
-| **Schedule Creation** | Always occupies top ~360–420pt above existing schedules | Secondary entry (`+ New` in toolbar; primary CTA in Empty state) opens a focused modal `CreateScheduleSheet` |
-| **Schedule Subtitle Honesty** | Unconditionally displays `"Ember runs them in the cloud even when the app is closed"` even in `MOCK ONLY` and V1 `endpointNotReady` states | Cloud-execution copy shown **only** when supported on a real V2 environment; `MOCK ONLY` displays local-preview copy and V1 `endpointNotReady` displays neutral availability copy |
-| **Schedule State vs Run State** | `once` schedule shows `Completed` pill while `latestRun.status` is still `queued`/`running`; `Cancel` hidden when `schedule.status.isTerminal`; `waiting_approval`/`cancelled` run states fall into generic branch | **Preserves separate Schedule State vs Latest Run State:** recurring active schedules remain `Active` even if a historical run failed (latest run separately shows `Last run failed`), while fired `once` schedules pair `schedule.status` + `latestRun?.status` so in-flight runs read `Triggered · In progress` (never premature `Completed`) and remain cancellable; handles all 7 backend run states |
-| **Schedule Actions & Chat Link** | `"View in Chat"` only dismisses sheet / switches tab; raw `(Asia/Shanghai)` in parens next to Next date | Renames **`View in Chat` → `Open Chat`** (Decision #1 — honest tab-switch + sheet-dismiss without implying `resultMessageId` scroll); all action buttons enforce **`≥44pt` height** and wrap cleanly at `320pt`; timezone shown cleanly when different from device timezone |
+| Surface                          | Before (`main` @ `f37ffc6`)                                                                                                                                                                                        | After (UX-06 Proposal)                                                                                                                                                                                                                                                                                                                                                                                   |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Memory Sheet Top**             | Subtitle → inline `composerCard` (~220pt tall: Type picker + multiline TextField + char count + Save) → Saved list below                                                                                           | Toolbar `+ Add` + `Close` → environment-accurate subtitle → **Saved Memory list first** (Empty / Loading / Error / Items)                                                                                                                                                                                                                                                                                |
+| **Memory Creation**              | Always occupies top ~220pt above saved items                                                                                                                                                                       | Secondary entry (`+ Add` in toolbar; primary CTA in Empty state) opens a focused modal `AddMemorySheet`                                                                                                                                                                                                                                                                                                  |
+| **Memory Row Content**           | Shows `[Preference/Fact pill] [monospaced raw key] [pencil] [trash]`, content, `source · updatedAt`; small icon buttons without `44×44pt` min frame                                                                | **Hides raw `key` from primary card**; shows `[Preference/Fact pill]`, **`44×44pt` Edit/Delete actions**, readable `content`, truthful `source · updatedAt`                                                                                                                                                                                                                                              |
+| **Memory Copy Honesty**          | Empty state refers to `"Add a preference or fact above..."`                                                                                                                                                        | Empty state refers to `"Add Memory"`; subtitle and delete alert remain explicit that editing/deleting only affects future conversations and never alters past chat history                                                                                                                                                                                                                               |
+| **Schedules Sheet Top**          | Subtitle → tall `composerCard` (~360–420pt: Kind + Title + Prompt + Frequency + DatePicker + 4 preset chips + Timezone + Create) → flat schedule list below                                                        | Toolbar `+ New` + `Close` → environment-honest subtitle → **Existing Schedules first**, grouped lightly by **Active ("Up next")**, **Paused**, and **Recent History**                                                                                                                                                                                                                                    |
+| **Schedule Creation**            | Always occupies top ~360–420pt above existing schedules                                                                                                                                                            | Secondary entry (`+ New` in toolbar; primary CTA in Empty state) opens a focused modal `CreateScheduleSheet`                                                                                                                                                                                                                                                                                             |
+| **Schedule Subtitle Honesty**    | Unconditionally displays `"Ember runs them in the cloud even when the app is closed"` even in `MOCK ONLY` and V1 `endpointNotReady` states                                                                         | Cloud-execution copy shown **only** when supported on a real V2 environment; `MOCK ONLY` displays local-preview copy and V1 `endpointNotReady` displays neutral availability copy                                                                                                                                                                                                                        |
+| **Schedule State vs Run State**  | `once` schedule shows `Completed` pill while `latestRun.status` is still `queued`/`running`; `Cancel` hidden when `schedule.status.isTerminal`; `waiting_approval`/`cancelled` run states fall into generic branch | **Preserves separate Schedule State vs Latest Run State:** recurring active schedules remain `Active` even if a historical run failed (latest run separately shows `Last run failed`), while fired `once` schedules pair `schedule.status` + `latestRun?.status` so in-flight runs read `Triggered · In progress` (never premature `Completed`) and remain cancellable; handles all 7 backend run states |
+| **Schedule Actions & Chat Link** | `"View in Chat"` only dismisses sheet / switches tab; raw `(Asia/Shanghai)` in parens next to Next date                                                                                                            | Renames **`View in Chat` → `Open Chat`** (Decision #1 — honest tab-switch + sheet-dismiss without implying `resultMessageId` scroll); all action buttons enforce **`≥44pt` height** and wrap cleanly at `320pt`; timezone shown cleanly when different from device timezone                                                                                                                              |
 
 ---
 
@@ -69,16 +69,16 @@ This proposal shifts both sheets from **form-first** to **content-first** while:
 
 ### 2. Relevant Data Fields & Constraints
 
-| DTO Field (`PersonalMemoryContracts.swift`) | Usage in Redesign | Constraint / Truth Rule |
-| --- | --- | --- |
-| `memoryID: UUID` | SwiftUI identity & accessibility IDs (`memory-item-<uuid>`, `memory-edit-<uuid>`, `memory-delete-<uuid>`) | Never displayed as text |
-| `kind: PersonalMemoryKind` (`.preference` \| `.fact`) | Category capsule on card; segmented picker in Add/Edit | Preserved verbatim |
-| `key: String?` | **Hidden from primary card UI** | Never shown as primary content; server preserves existing `key` on `PATCH /v2/memories/{id}` since `UpdatePersonalMemoryRequestDTO` omits `key` |
-| `content: String` | Primary card body (`.body`) | Trimmed non-empty, `<= limits.maxContentChars` (500) |
-| `provenance.source` (`.explicitUserRequest` \| `.userSettings`) | Footer attribution (`Saved from chat` vs `Saved in Memory`) | Server-authoritative; never fabricated; retained across edits |
-| `provenance.conversationID`, `provenance.messageID` | Reserved (not linked in UX-06) | No broken or speculative deep-link |
-| `updatedAt: String` | Formatted via `ConversationCardFormatting.date(from:)` | Omitted gracefully if unparseable |
-| `limits.maxItems` / `limits.maxContentChars` | Header count (`N / 50`), char counter (`N / 500`), capacity guard | Disables `+ Add` and shows `memory.error.limit_reached` notice when at capacity |
+| DTO Field (`PersonalMemoryContracts.swift`)                     | Usage in Redesign                                                                                         | Constraint / Truth Rule                                                                                                                         |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `memoryID: UUID`                                                | SwiftUI identity & accessibility IDs (`memory-item-<uuid>`, `memory-edit-<uuid>`, `memory-delete-<uuid>`) | Never displayed as text                                                                                                                         |
+| `kind: PersonalMemoryKind` (`.preference` \| `.fact`)           | Category capsule on card; segmented picker in Add/Edit                                                    | Preserved verbatim                                                                                                                              |
+| `key: String?`                                                  | **Hidden from primary card UI**                                                                           | Never shown as primary content; server preserves existing `key` on `PATCH /v2/memories/{id}` since `UpdatePersonalMemoryRequestDTO` omits `key` |
+| `content: String`                                               | Primary card body (`.body`)                                                                               | Trimmed non-empty, `<= limits.maxContentChars` (500)                                                                                            |
+| `provenance.source` (`.explicitUserRequest` \| `.userSettings`) | Footer attribution (`Saved from chat` vs `Saved in Memory`)                                               | Server-authoritative; never fabricated; retained across edits                                                                                   |
+| `provenance.conversationID`, `provenance.messageID`             | Reserved (not linked in UX-06)                                                                            | No broken or speculative deep-link                                                                                                              |
+| `updatedAt: String`                                             | Formatted via `ConversationCardFormatting.date(from:)`                                                    | Omitted gracefully if unparseable                                                                                                               |
+| `limits.maxItems` / `limits.maxContentChars`                    | Header count (`N / 50`), char counter (`N / 500`), capacity guard                                         | Disables `+ Add` and shows `memory.error.limit_reached` notice when at capacity                                                                 |
 
 ### 3. Main User Flows
 
@@ -177,8 +177,10 @@ BEFORE (320pt — Inline Top Form)                AFTER (320pt — Focused AddMe
 ```
 
 #### State M4: Editing & Deleting (`320pt`)
+
 - **Editing (`EditMemorySheet`):** Identical sheet chrome to `AddMemorySheet` (`Cancel` / `Edit Memory` / `Save`), pre-filled with `item.kind` + `item.content`, `Save` disabled until changed and valid (`trimmed != item.content || editSelectedKind != item.kind`), plus read-only provenance footnote: `Source: Saved from chat · Past chat messages stay unchanged.`
 - **Deleting (Confirmation Alert over Saved List):**
+
 ```text
       ┌────────────────────────────┐
       │    Delete this memory?     │
@@ -278,22 +280,23 @@ AFTER (375pt / 393pt — Standard iPhone, Live V2)
 
 **Critical invariant:** Keep **Schedule State** (whether future occurrences remain armed) strictly separate from **Latest Run State** (the outcome of the most recent occurrence). A failed historical run on a recurring active schedule **never** turns the schedule's own status into `Cancelled` or `Completed`; the schedule remains `Active` while the `Latest Run` block surfaces the orange failure notice. Only `once` schedules (which have no future occurrence after firing) combine `schedule.status == .completed` + `latestRun?.status` in the badge so an in-flight task is never falsely labeled `Completed`.
 
-| `schedule.status` | `scheduleKind` | `latestRun?.status` | Schedule Badge | Latest Run Block | Allowed Actions |
-| --- | --- | --- | --- | --- | --- |
-| `.active` | any | `nil` or `completed` | **Active** (green) | `✓ Last run: <date>` + soft result well (if `latestRun != nil`) | `Pause`, `Cancel`, (`Open Chat` if `resultMessageId != nil`) |
-| `.active` | `cron_tz` / `interval` | `failed` / `retryable_failed` | **Active** (green — still scheduled!) | `⚠ Last run failed · <date>` + `localizedFailureReason` | `Pause`, `Cancel` |
-| `.active` | any | `queued` / `running` | **Active** (green) | `◌ Queued…` / `◌ Running in Ember Cloud…` | `Pause`, `Cancel` |
-| `.active` | any | `waiting_approval` | **Active** (green) | `✋ Waiting for your confirmation` | `Pause`, `Cancel` |
-| `.paused` | any | any | **Paused** (orange) | Reflects latest run truthfully (if present) | `Resume`, `Cancel`, (`Open Chat` if `resultMessageId != nil`) |
-| `.completed` | `once` | `queued` / `running` | **Triggered · In progress** (indigo) | `◌ Queued…` / `◌ Running in Ember Cloud…` | `Cancel` (enabled! backend cancels in-flight linked task) |
-| `.completed` | `once` | `waiting_approval` | **Triggered · Needs confirmation** (orange) | `✋ Waiting for your confirmation` | `Cancel` |
-| `.completed` | `once` | `failed` / `retryable_failed` | **Triggered · Run failed** (orange) | `⚠ Last run failed · <date>` + `localizedFailureReason` | (`Open Chat` if `resultMessageId != nil`) |
-| `.completed` | `once` | `cancelled` | **Triggered · Run cancelled** (secondary) | `Run was cancelled` | — |
-| `.completed` | `once` | `completed` | **Completed** (secondary/green) | `✓ Last run: <date>` + soft result well | (`Open Chat` if `resultMessageId != nil`) |
-| `.completed` | `once` | `nil` | **Triggered** (secondary) | — | — |
-| `.cancelled` | any | any | **Cancelled** (red/secondary) | Reflects latest run truthfully (if present) | (`Open Chat` if `resultMessageId != nil`) |
+| `schedule.status` | `scheduleKind`         | `latestRun?.status`           | Schedule Badge                              | Latest Run Block                                                | Allowed Actions                                               |
+| ----------------- | ---------------------- | ----------------------------- | ------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------- |
+| `.active`         | any                    | `nil` or `completed`          | **Active** (green)                          | `✓ Last run: <date>` + soft result well (if `latestRun != nil`) | `Pause`, `Cancel`, (`Open Chat` if `resultMessageId != nil`)  |
+| `.active`         | `cron_tz` / `interval` | `failed` / `retryable_failed` | **Active** (green — still scheduled!)       | `⚠ Last run failed · <date>` + `localizedFailureReason`         | `Pause`, `Cancel`                                             |
+| `.active`         | any                    | `queued` / `running`          | **Active** (green)                          | `◌ Queued…` / `◌ Running in Ember Cloud…`                       | `Pause`, `Cancel`                                             |
+| `.active`         | any                    | `waiting_approval`            | **Active** (green)                          | `✋ Waiting for your confirmation`                              | `Pause`, `Cancel`                                             |
+| `.paused`         | any                    | any                           | **Paused** (orange)                         | Reflects latest run truthfully (if present)                     | `Resume`, `Cancel`, (`Open Chat` if `resultMessageId != nil`) |
+| `.completed`      | `once`                 | `queued` / `running`          | **Triggered · In progress** (indigo)        | `◌ Queued…` / `◌ Running in Ember Cloud…`                       | `Cancel` (enabled! backend cancels in-flight linked task)     |
+| `.completed`      | `once`                 | `waiting_approval`            | **Triggered · Needs confirmation** (orange) | `✋ Waiting for your confirmation`                              | `Cancel`                                                      |
+| `.completed`      | `once`                 | `failed` / `retryable_failed` | **Triggered · Run failed** (orange)         | `⚠ Last run failed · <date>` + `localizedFailureReason`         | (`Open Chat` if `resultMessageId != nil`)                     |
+| `.completed`      | `once`                 | `cancelled`                   | **Triggered · Run cancelled** (secondary)   | `Run was cancelled`                                             | —                                                             |
+| `.completed`      | `once`                 | `completed`                   | **Completed** (secondary/green)             | `✓ Last run: <date>` + soft result well                         | (`Open Chat` if `resultMessageId != nil`)                     |
+| `.completed`      | `once`                 | `nil`                         | **Triggered** (secondary)                   | —                                                               | —                                                             |
+| `.cancelled`      | any                    | any                           | **Cancelled** (red/secondary)               | Reflects latest run truthfully (if present)                     | (`Open Chat` if `resultMessageId != nil`)                     |
 
 Additional DTO rules:
+
 - **`nextFireAt: String?`:** Rendered **only** when non-`nil` and parseable (`schedule.status == .active`). Always formatted in `schedule.timezone` via `Self.formatNextFireAt`. If `schedule.timezone != TimeZone.current.identifier`, display `schedule.timezone` explicitly beside the timestamp (and always include timezone in VoiceOver readout).
 - **`schedule.latestRun?.resultMessageId`:** Gates visibility of **`Open Chat`**. Never implies scrolling directly to that message ID.
 
@@ -468,18 +471,18 @@ AFTER (375pt / 393pt — Standard iPhone, Live V2)
 
 ## Edge States & Invariants Checklist
 
-| Edge Case | Expected Behavior |
-| --- | --- |
-| **Account isolation / sign-out** | `LiveConversationHostModel` calls `memoryStore.clear()` and `scheduleStore.clear()` on sign-out (`generation &+= 1`). Re-entering sheet refreshes from current authenticated session only. |
+| Edge Case                                        | Expected Behavior                                                                                                                                                                          |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Account isolation / sign-out**                 | `LiveConversationHostModel` calls `memoryStore.clear()` and `scheduleStore.clear()` on sign-out (`generation &+= 1`). Re-entering sheet refreshes from current authenticated session only. |
 | **V1 default server (`ember-api.slowfast.dev`)** | `404`/`405`/`501` maps to `.endpointNotReady` → shows honest neutral `InlineNotice`; hides/disables creation CTA; omits `"runs in the cloud"` subtitle promise. Never fakes empty success. |
-| **Mock Mode (`store.isMockOnly`)** | Shows `MockOnlyBanner` and neutral local-preview subtitle copy (never implies real cloud execution). |
-| **Memory capacity limit (`50 / 50`)** | Disables `+ Add` / `Add Memory`, displays `memory-capacity-notice`, keeps Edit & Delete fully enabled so user can prune items. |
-| **Save/Create failure with draft** | Modal composer sheet remains open, preserves user input, shows `store.errorMessage` inside the sheet, and keeps `PendingSaveAttempt.clientRequestID` / `idempotencyKey` safety intact. |
-| **Recurring `model_brief` 403 policy denial** | `CreateScheduleSheet` stays open, preserves title/prompt, displays `schedules.error.policy_denied` prompting user to switch to `One-time` or `Reminder`. |
-| **409 Conflict on Schedule Pause/Resume/Cancel** | Shows `schedules.error.conflict` (`"Refresh and try again"`); pull-to-refresh or Retry updates authoritative version. |
-| **404 Not Found on Memory Edit/Delete** | Removes stale item from `store.items`, closes Edit sheet if open, and displays `memory.error.not_found` on main sheet. |
-| **Timezone mismatch** | Schedule times always format in `schedule.timezone`; when `schedule.timezone != TimeZone.current.identifier`, display timezone identifier clearly beside the formatted timestamp. |
-| **Scene foreground return (Schedules)** | Preserves `.onChange(of: scenePhase)` refresh while sheet is open and `handleSchedulesSheetDismissed()` arrival polling on dismiss. |
+| **Mock Mode (`store.isMockOnly`)**               | Shows `MockOnlyBanner` and neutral local-preview subtitle copy (never implies real cloud execution).                                                                                       |
+| **Memory capacity limit (`50 / 50`)**            | Disables `+ Add` / `Add Memory`, displays `memory-capacity-notice`, keeps Edit & Delete fully enabled so user can prune items.                                                             |
+| **Save/Create failure with draft**               | Modal composer sheet remains open, preserves user input, shows `store.errorMessage` inside the sheet, and keeps `PendingSaveAttempt.clientRequestID` / `idempotencyKey` safety intact.     |
+| **Recurring `model_brief` 403 policy denial**    | `CreateScheduleSheet` stays open, preserves title/prompt, displays `schedules.error.policy_denied` prompting user to switch to `One-time` or `Reminder`.                                   |
+| **409 Conflict on Schedule Pause/Resume/Cancel** | Shows `schedules.error.conflict` (`"Refresh and try again"`); pull-to-refresh or Retry updates authoritative version.                                                                      |
+| **404 Not Found on Memory Edit/Delete**          | Removes stale item from `store.items`, closes Edit sheet if open, and displays `memory.error.not_found` on main sheet.                                                                     |
+| **Timezone mismatch**                            | Schedule times always format in `schedule.timezone`; when `schedule.timezone != TimeZone.current.identifier`, display timezone identifier clearly beside the formatted timestamp.          |
+| **Scene foreground return (Schedules)**          | Preserves `.onChange(of: scenePhase)` refresh while sheet is open and `handleSchedulesSheetDismissed()` arrival polling on dismiss.                                                        |
 
 ---
 
@@ -510,6 +513,7 @@ AFTER (375pt / 393pt — Standard iPhone, Live V2)
 After UI/UX Lead & CTO merge approval of this design PR, implement in **two independent PRs**:
 
 ### PR 1 — Memory Redesign (`feat/ios-ux06-memory-redesign`)
+
 - **Scope:**
   - [`PersonalMemorySheetView.swift`](../../apps/ios/EmberApp/Features/Memory/PersonalMemorySheetView.swift)
   - [`Conversation.xcstrings`](../../apps/ios/EmberApp/Features/Conversation/Conversation.xcstrings) (only `memory.*` keys)
@@ -523,6 +527,7 @@ After UI/UX Lead & CTO merge approval of this design PR, implement in **two inde
 - **Risk:** Low–Medium (localized UI restructuring, zero store/API changes; requires updating 1 UI test flow).
 
 ### PR 2 — Proactive Schedules Redesign (`feat/ios-ux06-schedules-redesign`)
+
 - **Scope:**
   - [`ProactiveSchedulesSheetView.swift`](../../apps/ios/EmberApp/Features/Schedules/ProactiveSchedulesSheetView.swift)
   - [`ProactiveScheduleStore.swift`](../../apps/ios/EmberApp/Features/Schedules/ProactiveScheduleStore.swift) (optional grouping/sorting helper only, keeping `activeCount`, `hasInFlightRun`, `nextActiveFireDate` semantics intact)

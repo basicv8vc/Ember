@@ -20,14 +20,14 @@ Baseline: main at `d4acd42` (2026-11-20).
 
 Each agent owns its workstream continuously, starting with the first useful vertical slice below. Inspect existing implementations and reuse them; do not recreate completed components. Workstreams may proceed concurrently using approved interfaces and fixtures. Agent letters refer to the Product Alpha team, not historical task labels.
 
-| Agent | Ownership | First deliverable |
-| --- | --- | --- |
-| A | Infrastructure, runtime reliability and cost | V2 staging readiness and rollback plan; support D's M2 acceptance. Freeze speculative runtime optimization. |
-| B | Personal Memory / Context | Persist a user-requested preference, retrieve it in a later conversation, and allow the user to inspect and remove it. |
-| C | iOS product experience | Reliable conversation, task progress cards and readable results in Ember; integrate B/E/F experiences as their contracts become available. |
-| D | Independent QA and acceptance | M2-D1 physical iPhone E2E on current main; then independent integrated product acceptance and founder-use feedback. |
-| E | Proactive Agent | One-time and recurring user-authorized tasks, durable schedule execution and a visible result; users can pause or cancel schedules. |
-| F | Tools & Execution | Reuse Notes/action-item delegation, Daytona integration and approved native capabilities; complete one bounded data-processing task with a downloadable artifact. |
+| Agent | Ownership                                    | First deliverable                                                                                                                                                 |
+| ----- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A     | Infrastructure, runtime reliability and cost | V2 staging readiness and rollback plan; support D's M2 acceptance. Freeze speculative runtime optimization.                                                       |
+| B     | Personal Memory / Context                    | Persist a user-requested preference, retrieve it in a later conversation, and allow the user to inspect and remove it.                                            |
+| C     | iOS product experience                       | Reliable conversation, task progress cards and readable results in Ember; integrate B/E/F experiences as their contracts become available.                        |
+| D     | Independent QA and acceptance                | M2-D1 physical iPhone E2E on current main; then independent integrated product acceptance and founder-use feedback.                                               |
+| E     | Proactive Agent                              | One-time and recurring user-authorized tasks, durable schedule execution and a visible result; users can pause or cancel schedules.                               |
+| F     | Tools & Execution                            | Reuse Notes/action-item delegation, Daytona integration and approved native capabilities; complete one bounded data-processing task with a downloadable artifact. |
 
 ## First vertical slices and boundaries
 
@@ -42,13 +42,13 @@ Shared schema/contract changes require coordination with A, affected owners and 
 
 ## Product Alpha acceptance
 
-| User-visible scenario | Acceptance |
-| --- | --- |
-| Remember my preference | Explicitly saved preference survives a new conversation and is used appropriately; can be inspected and deleted. |
-| Prepare my morning brief | A user-authorized recurring schedule executes on time within its declared window and produces a visible result without requiring the app to be open. |
-| Analyze data and deliver a file | A delegated task executes bounded data processing, shows progress and yields an authorized downloadable artifact. |
-| Follow up on something | A user-defined follow-up persists across app restart; the agent advances the permitted task and reports an outcome; cancellation works. |
-| Use the appropriate executor | An eligible supported task reaches the iPhone when ready and permitted; an authorized cloud alternative or a truthful waiting state applies when unavailable. No silent upload or duplicate committed effect. |
+| User-visible scenario           | Acceptance                                                                                                                                                                                                    |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Remember my preference          | Explicitly saved preference survives a new conversation and is used appropriately; can be inspected and deleted.                                                                                              |
+| Prepare my morning brief        | A user-authorized recurring schedule executes on time within its declared window and produces a visible result without requiring the app to be open.                                                          |
+| Analyze data and deliver a file | A delegated task executes bounded data processing, shows progress and yields an authorized downloadable artifact.                                                                                             |
+| Follow up on something          | A user-defined follow-up persists across app restart; the agent advances the permitted task and reports an outcome; cancellation works.                                                                       |
+| Use the appropriate executor    | An eligible supported task reaches the iPhone when ready and permitted; an authorized cloud alternative or a truthful waiting state applies when unavailable. No silent upload or duplicate committed effect. |
 
 The founder must be able to experience these scenarios in the integrated Ember app, not merely separate developer demonstrations. A simulated run is development evidence, not a real-provider or deployed Alpha pass. D records the tested commit, actual environment, outcomes and blockers.
 

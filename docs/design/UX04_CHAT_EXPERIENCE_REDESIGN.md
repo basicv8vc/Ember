@@ -2,7 +2,6 @@
 
 > **2026-11-23 design amendment (Visual V1):** The Founder selected **black/white/grayscale minimalism**. For UX-04 PR 3, follow [Ember Visual V1](EMBER_VISUAL_V1_FOUNDER_REVIEW.md) and [UX Foundation V1](EMBER_MUSE_UX_FOUNDATION_V1.md): use **two quiet neutral chat bubbles** (not the earlier \"Assistant no bubble\" proposal), a monochrome brand mark, and lightweight **real** activity. Preserve all server-authoritative Task/Result cards, MOCK/cloud disclosures, UX-02 scrolling and UX-03 delivery/recovery semantics. Historical alternatives below remain for context and are **superseded** where they conflict.
 
-
 - **Ticket / Workstream:** UX-04 — Conversation-First Experience Redesign (Phase 1: Design Proposal)
 - **Author:** Agent A (Senior iOS Product Designer & SwiftUI Engineer)
 - **Reviewers:** UI/UX Lead, iOS Lead, CTO
@@ -18,8 +17,8 @@ Ember's Chat screen already has solid functional foundations: live conversation 
 
 However, inspecting the current `main` implementation and simulator captures reveals that the Chat surface still **looks and feels like a developer utility wrapped around a generic chatbot**:
 
-1. **Stacked double header & control crowding:** `LiveConversationHost` renders a utility/banner row (`LIVE CLOUD` / `V2 STAGING` or a full `MockOnlyBanner` + `Schedules` + `Memory` + `Sign out`) *above* `ConversationScreen`'s own `"Ember / Your personal AI partner"` header. At `375pt` with Dark Mode and Accessibility Large Dynamic Type (`before-375-chat-dark-a11y.png`), this double header consumes over half the viewport height before a single message appears. At `320pt`, horizontal competition forces truncation/wrapping and leaves header buttons well below the `44×44pt` touch target minimum.
-2. **Flat visual hierarchy in the transcript:** Assistant replies, inline system activity, task cards, and status notices all use the exact same `cardBackground` + `1pt` border box, creating visual clutter. Meanwhile, the user message bubble renders its `"You"` / `"你"` header in `.secondary` gray text *inside* the `Color.accentColor` blue background, creating a severe contrast defect.
+1. **Stacked double header & control crowding:** `LiveConversationHost` renders a utility/banner row (`LIVE CLOUD` / `V2 STAGING` or a full `MockOnlyBanner` + `Schedules` + `Memory` + `Sign out`) _above_ `ConversationScreen`'s own `"Ember / Your personal AI partner"` header. At `375pt` with Dark Mode and Accessibility Large Dynamic Type (`before-375-chat-dark-a11y.png`), this double header consumes over half the viewport height before a single message appears. At `320pt`, horizontal competition forces truncation/wrapping and leaves header buttons well below the `44×44pt` touch target minimum.
+2. **Flat visual hierarchy in the transcript:** Assistant replies, inline system activity, task cards, and status notices all use the exact same `cardBackground` + `1pt` border box, creating visual clutter. Meanwhile, the user message bubble renders its `"You"` / `"你"` header in `.secondary` gray text _inside_ the `Color.accentColor` blue background, creating a severe contrast defect.
 3. **Environment-blind empty state:** Currently `LiveConversationHostModel.screen` suggests Personal Memory, Daily Morning Brief, and 15-Minute Reminder prompts even on **V1 (`LIVE CLOUD`)**, where `/v2/memories` and `/v2/schedules` return `.endpointNotReady` (404). Tapping the composer also hides the entire empty state abruptly.
 4. **Composer friction in active/long chats:** The Stop control lives only inside the timeline (`ConversationReplyStatusView`), disappearing when the user scrolls up in a long conversation; the `+` trigger (`42×42pt`) and chip remove button (`24×24pt`) fall below `44×44pt`; and the persistent storage caption consumes vertical space on every turn.
 
@@ -64,11 +63,12 @@ AppCompositionRoot.makeRootView()
 
 Captured directly from `main` (`f37ffc6`) using `--ember-mock-chat-tasks --ember-mock-chat-tasks-reset` on iOS 27.2 Simulators (`iPhone 16` at `393pt` and `iPhone SE (3rd generation)` at `375pt`):
 
-| 393pt Light (`en`) | 375pt Light (`en`) | 375pt Dark + Large Dynamic Type (`AX1` / `en`) | 393pt Dark (`zh-Hans`) |
-| --- | --- | --- | --- |
+| 393pt Light (`en`)                                           | 375pt Light (`en`)                                           | 375pt Dark + Large Dynamic Type (`AX1` / `en`)                       | 393pt Dark (`zh-Hans`)                                                |
+| ------------------------------------------------------------ | ------------------------------------------------------------ | -------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | ![Before 393pt Light](assets/ux04/before-393-chat-light.png) | ![Before 375pt Light](assets/ux04/before-375-chat-light.png) | ![Before 375pt Dark A11y](assets/ux04/before-375-chat-dark-a11y.png) | ![Before 393pt Dark zh-Hans](assets/ux04/before-393-chat-dark-zh.png) |
 
 **Observed defects confirmed in captures & source:**
+
 1. **Header collapse at narrow width + large text (`before-375-chat-dark-a11y.png`):** `MockOnlyBanner` wraps to 5 lines next to vertically stacked `Schedules` + `Memory` controls, followed by the second `Ember (Mock)` header—consuming >50% of vertical screen space. In Live mode (`LiveConversationHost.swift#L2045-L2096`), `LIVE CLOUD` + `Schedules (N)` + `Memory` + `Sign out` share one tight `HStack(spacing: 10)` with `.caption` buttons lacking `44pt` hit areas.
 2. **User bubble label contrast (`before-393-chat-light.png`, `before-393-chat-dark-zh.png`):** `ConversationTimelineView.swift#L343-L347` places `"You"` / `"你"` in `.foregroundStyle(.secondary)` on top of `Color.accentColor`, making the label barely legible in both Light and Dark mode.
 3. **Card monotony:** `ConversationMessageBubble` (Ember), `ConversationActivityRow`, `TaskActivityCard`, `OutcomeCard`, and `ConversationReplyStatusView` all share the same `EmberDesignTokens.cardBackground` + `1pt` `separator` border container.
@@ -82,18 +82,19 @@ Captured directly from `main` (`f37ffc6`) using `--ember-mock-chat-tasks --ember
 
 Rather than introducing a heavy custom theme or animated mascot, UX-04 refines `EmberDesignTokens` with calm, native-feeling SwiftUI tokens that adapt seamlessly across Light Mode, Dark Mode, High Contrast, and Dynamic Type:
 
-| Token | Light Mode | Dark Mode | Usage |
-| --- | --- | --- | --- |
-| `emberMarkTint` | Warm Amber/Terracotta (`#C86428` / `Color.orange` blended with system accent) | Warm Amber (`#E8874A`) | Subtle Ember emblem (`flame.fill` / refined Ember mark) in header & empty state; quiet warmth without loud neon gradients |
-| `emberSoftSurface` | `emberMarkTint.opacity(0.10)` | `emberMarkTint.opacity(0.16)` | Ember identity badge backing & soft empty-state icon halo |
-| `userBubbleFill` | `Color.accentColor.opacity(0.12)` + `.primary` text (soft pill shown in §5.3) or solid `Color.accentColor` + `.white` | `Color.accentColor.opacity(0.24)` + `.primary` text (or solid `Color.accentColor`) | User message bubble only; soft tint keeps transcript quiet while preserving high contrast |
-| `groupedBackground` | `UIColor.systemGroupedBackground` | `UIColor.systemGroupedBackground` | Primary Chat canvas; Ember prose sits directly on this canvas |
-| `cardBackground` | `UIColor.secondarySystemGroupedBackground` | `UIColor.secondarySystemGroupedBackground` | Reserved strictly for structured **Task**, **Result**, **Empty Prompt**, and **Recovery** cards |
-| `outcomeWellBackground` | `Color.primary.opacity(0.035)` | `Color.white.opacity(0.05)` | Subtle content well inside `OutcomeCard` (replaces harsh inner `systemBackground` box) |
-| `readingMaxWidth` | `680pt` | `680pt` | Preserved reading column max-width for transcript & composer |
-| `minTapTarget` | `44pt × 44pt` | `44pt × 44pt` | Enforced on all header controls, menu trigger, composer `+`, Send/Stop, Jump-to-Latest, and card buttons |
+| Token                   | Light Mode                                                                                                            | Dark Mode                                                                          | Usage                                                                                                                     |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `emberMarkTint`         | Warm Amber/Terracotta (`#C86428` / `Color.orange` blended with system accent)                                         | Warm Amber (`#E8874A`)                                                             | Subtle Ember emblem (`flame.fill` / refined Ember mark) in header & empty state; quiet warmth without loud neon gradients |
+| `emberSoftSurface`      | `emberMarkTint.opacity(0.10)`                                                                                         | `emberMarkTint.opacity(0.16)`                                                      | Ember identity badge backing & soft empty-state icon halo                                                                 |
+| `userBubbleFill`        | `Color.accentColor.opacity(0.12)` + `.primary` text (soft pill shown in §5.3) or solid `Color.accentColor` + `.white` | `Color.accentColor.opacity(0.24)` + `.primary` text (or solid `Color.accentColor`) | User message bubble only; soft tint keeps transcript quiet while preserving high contrast                                 |
+| `groupedBackground`     | `UIColor.systemGroupedBackground`                                                                                     | `UIColor.systemGroupedBackground`                                                  | Primary Chat canvas; Ember prose sits directly on this canvas                                                             |
+| `cardBackground`        | `UIColor.secondarySystemGroupedBackground`                                                                            | `UIColor.secondarySystemGroupedBackground`                                         | Reserved strictly for structured **Task**, **Result**, **Empty Prompt**, and **Recovery** cards                           |
+| `outcomeWellBackground` | `Color.primary.opacity(0.035)`                                                                                        | `Color.white.opacity(0.05)`                                                        | Subtle content well inside `OutcomeCard` (replaces harsh inner `systemBackground` box)                                    |
+| `readingMaxWidth`       | `680pt`                                                                                                               | `680pt`                                                                            | Preserved reading column max-width for transcript & composer                                                              |
+| `minTapTarget`          | `44pt × 44pt`                                                                                                         | `44pt × 44pt`                                                                      | Enforced on all header controls, menu trigger, composer `+`, Send/Stop, Jump-to-Latest, and card buttons                  |
 
 **What we deliberately avoid:**
+
 - No pulsing orbs, particle/shimmer animations, or typing bounce animations.
 - No multi-column dashboard cards, fake progress bars, or synthetic percentages.
 - No extra bottom tab (strictly preserves the **Chat / Tasks** two-tab bar).
@@ -120,7 +121,7 @@ Leading                                                        Trailing
    - `34×34pt` warm Ember circle (`emberSoftSurface` fill + `emberMarkTint` glyph) — compact enough for `320pt` screens, warm and recognizable.
    - Primary title: `state.partnerName` (e.g., `"Ember"` or configured agent `displayName`; `.headline`, `lineLimit(1)`, `truncationMode(.tail)`).
    - Compact subtitle (`.caption`, `.secondary`, `lineLimit(1)`):
-     - Normal idle state: `"Personal AI agent"` (localized, calm context) — or replaced *in-place* during transient connection/turn states (`"Message received"`, `"Waiting for reply"`, `"Checking connection…"`), eliminating extra stacked `model.status` rows!
+     - Normal idle state: `"Personal AI agent"` (localized, calm context) — or replaced _in-place_ during transient connection/turn states (`"Message received"`, `"Waiting for reply"`, `"Checking connection…"`), eliminating extra stacked `model.status` rows!
 2. **Explicit Environment / Simulation Indicator (Preserved & Always Visible):**
    - **Never hidden inside a menu** in Founder/Test/Mock builds.
    - Positioned cleanly before the trailing `⋯` menu (or wrapping onto a compact second sub-line under the title at `320pt` + `AX` Dynamic Type via `ViewThatFits`):
@@ -130,7 +131,7 @@ Leading                                                        Trailing
      - **Mock (`isMockMode`):** Compact `MOCK ONLY` orange capsule (`accessibilityIdentifier("mock-only-banner")`) directly in the header, replacing the giant 90pt orange card in the Chat header! (The full `MockOnlyBanner` remains on Onboarding and Task Detail/Inbox where needed, or an optional collapsible/single-line disclosure note on first mock launch—preserving `mock-only-banner` identifier in the hierarchy).
 3. **Compact Secondary Menu (`⋯` / `ellipsis.circle` — `44×44pt` target):**
    - Consolidates utility actions out of the horizontal bar:
-     - **Proactive Schedules** (`calendar.badge.clock`): `"Schedules"` + active count (e.g., `"Schedules (2)"`) when supported, or `"Schedules (V2 only)"` disabled/informational status if V1 `.endpointNotReady`—or opens the sheet which truthfully explains V1 unavailability. *Recommendation:* Keep tappable when `hasRepository` (matches current behavior) and append `"· Active (N)"` when `activeCount > 0` or `"· V1 unavailable"` if `scheduleStore.isEndpointUnavailable`, plus show a small `6pt` accent dot on the `⋯` icon when `scheduleStore.hasInFlightRun`.
+     - **Proactive Schedules** (`calendar.badge.clock`): `"Schedules"` + active count (e.g., `"Schedules (2)"`) when supported, or `"Schedules (V2 only)"` disabled/informational status if V1 `.endpointNotReady`—or opens the sheet which truthfully explains V1 unavailability. _Recommendation:_ Keep tappable when `hasRepository` (matches current behavior) and append `"· Active (N)"` when `activeCount > 0` or `"· V1 unavailable"` if `scheduleStore.isEndpointUnavailable`, plus show a small `6pt` accent dot on the `⋯` icon when `scheduleStore.hasInFlightRun`.
      - **Personal Memory** (`brain.head.profile`): `"Memory"` (with item count if loaded, or `"V1 unavailable"` hint if `memoryStore.isEndpointUnavailable`).
      - **Divider**
      - **Environment Info (non-interactive label):** Shows active mode (`V2 Staging · Streaming & Tools` vs `V1 Live Cloud · Chat & Tasks` vs `Local Mock Demo`) so Founder/QA builds are 100% transparent.
@@ -145,14 +146,14 @@ Leading                                                        Trailing
 
 Distinguish every timeline role visually so the transcript reads like a calm conversation with an agent rather than a stack of identical gray-bordered boxes:
 
-| # | Entry Type | Visual Treatment | Data & Reliability Rules |
-| --- | --- | --- | --- |
-| 1 | **User Message** | Right-aligned pill/bubble (`cornerRadius: 18`), `userBubbleFill` (`Color.accentColor`), `Color.white` body text, max width ~78% (min leading spacer `32pt` on compact, `56pt` on `393pt`). **Remove** the low-contrast gray `"You"` text inside the bubble; keep `"You"` in VoiceOver `accessibilityLabel`. Timestamp (or pending `"Sending…"` / `"Checking delivery…"`) sits in crisp `Color.white.opacity(0.8)` inside footer or muted `.caption2` just below the bubble. | Preserves `conversation-message-user` and `conversation-message-user-pending` identifiers and single-element iOS 27 accessibility tree. |
-| 2 | **Assistant Text Response (Ember)** | **No bubble box / no border.** Open editorial prose directly on `groupedBackground`, full column up to `680pt` (right breath margin `16pt`). Compact header line: `16pt` warm Ember glyph + `"Ember"` (`.caption.weight(.semibold)`, `.secondary`) + optional `MOCK` pill if simulated. Markdown body (`ConversationMarkdownText`) with comfortable `6pt` block spacing; timestamp in `.caption2` `.tertiary` below. | Preserves `conversation-message-ember` & `conversation-streaming-reply` identifiers; smooth streaming without card-box reflow jitter. |
-| 3 | **Tool / Execution Activity (`.activity`)** | **Lightweight inline status row** (no card box): `2pt` vertical accent rule or `16pt` `circle.dotted` / `sparkles` icon + single `.footnote` `.secondary` line + inline timestamp. Localize hardcoded `"Cloud activity"` (`LiveConversationHost.swift#L1174`) via `Conversation.xcstrings`. | Never impersonates an interactive card or assistant prose. Commitment references follow UX-01 neutral fallback (zero raw UUIDs). |
-| 4 | **Task References & Progress (`TaskActivityCard`)** | **Interactive Execution Card**: `cardBackground`, `1pt` `separator` border, `cornerRadius: 16`, leading teal/status accent glyph, `"Task"` overline, authoritative `task.displayTitle`, `TaskStatusBadge` + subtle spinner when `.queued`/`.running`, latest server event (`progressDetail`), updated timestamp, artifact count chip, trailing chevron (`≥44pt` height). **Pending/unavailable task card:** hide raw `taskID.uuidString` from the subtitle; show neutral `"Checking task status…"` / `"Task details unavailable"` without exposing UUIDs. | Strictly uses `SessionTaskDTO` / `SessionTaskEventDTO` / `TaskPresentationState`. Zero invented progress % or synthetic status. |
-| 5 | **Final Results & Artifacts (`OutcomeCard`)** | **Deliverable Card**: `cardBackground` with subtle green/emerald top or leading indicator (`checkmark.seal.fill` / `doc.text.image`), `"Result"` overline, `title`, optional `summary`, and readable markdown inside a soft `outcomeWellBackground` well (not double-boxed). **Unified footer bar:** `Copy`, `ShareLink`, and `"Open N files"` (`tasks.artifacts.open_files_count`) live **together inside the card footer** using `ViewThatFits` / wrapping `HStack` (`minHeight: 44`). | Only displays readable content/files returned by `SessionTaskResultDTO` and `TaskArtifactItemDTO`. |
-| 6 | **Errors & Recovery States** | **Calm Recovery Surface** inside timeline bottom (`ConversationReplyStatusView`): **Amber** (`systemOrange.opacity(0.09)`) for retryable / uncertain network states (Unknown ACK, stream interrupted, checking connection) vs **Soft Red** (`red.opacity(0.07)`) for non-retryable failed/rejected turns. Clear `44pt`-tall inline `Retry` or `Dismiss` button. | Preserves exact UX-03 copy (`LiveConversationCopy`) and Unknown ACK idempotency (never auto-resends). |
+| #   | Entry Type                                          | Visual Treatment                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Data & Reliability Rules                                                                                                                |
+| --- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | **User Message**                                    | Right-aligned pill/bubble (`cornerRadius: 18`), `userBubbleFill` (`Color.accentColor`), `Color.white` body text, max width ~78% (min leading spacer `32pt` on compact, `56pt` on `393pt`). **Remove** the low-contrast gray `"You"` text inside the bubble; keep `"You"` in VoiceOver `accessibilityLabel`. Timestamp (or pending `"Sending…"` / `"Checking delivery…"`) sits in crisp `Color.white.opacity(0.8)` inside footer or muted `.caption2` just below the bubble.                                                                               | Preserves `conversation-message-user` and `conversation-message-user-pending` identifiers and single-element iOS 27 accessibility tree. |
+| 2   | **Assistant Text Response (Ember)**                 | **No bubble box / no border.** Open editorial prose directly on `groupedBackground`, full column up to `680pt` (right breath margin `16pt`). Compact header line: `16pt` warm Ember glyph + `"Ember"` (`.caption.weight(.semibold)`, `.secondary`) + optional `MOCK` pill if simulated. Markdown body (`ConversationMarkdownText`) with comfortable `6pt` block spacing; timestamp in `.caption2` `.tertiary` below.                                                                                                                                      | Preserves `conversation-message-ember` & `conversation-streaming-reply` identifiers; smooth streaming without card-box reflow jitter.   |
+| 3   | **Tool / Execution Activity (`.activity`)**         | **Lightweight inline status row** (no card box): `2pt` vertical accent rule or `16pt` `circle.dotted` / `sparkles` icon + single `.footnote` `.secondary` line + inline timestamp. Localize hardcoded `"Cloud activity"` (`LiveConversationHost.swift#L1174`) via `Conversation.xcstrings`.                                                                                                                                                                                                                                                               | Never impersonates an interactive card or assistant prose. Commitment references follow UX-01 neutral fallback (zero raw UUIDs).        |
+| 4   | **Task References & Progress (`TaskActivityCard`)** | **Interactive Execution Card**: `cardBackground`, `1pt` `separator` border, `cornerRadius: 16`, leading teal/status accent glyph, `"Task"` overline, authoritative `task.displayTitle`, `TaskStatusBadge` + subtle spinner when `.queued`/`.running`, latest server event (`progressDetail`), updated timestamp, artifact count chip, trailing chevron (`≥44pt` height). **Pending/unavailable task card:** hide raw `taskID.uuidString` from the subtitle; show neutral `"Checking task status…"` / `"Task details unavailable"` without exposing UUIDs. | Strictly uses `SessionTaskDTO` / `SessionTaskEventDTO` / `TaskPresentationState`. Zero invented progress % or synthetic status.         |
+| 5   | **Final Results & Artifacts (`OutcomeCard`)**       | **Deliverable Card**: `cardBackground` with subtle green/emerald top or leading indicator (`checkmark.seal.fill` / `doc.text.image`), `"Result"` overline, `title`, optional `summary`, and readable markdown inside a soft `outcomeWellBackground` well (not double-boxed). **Unified footer bar:** `Copy`, `ShareLink`, and `"Open N files"` (`tasks.artifacts.open_files_count`) live **together inside the card footer** using `ViewThatFits` / wrapping `HStack` (`minHeight: 44`).                                                                  | Only displays readable content/files returned by `SessionTaskResultDTO` and `TaskArtifactItemDTO`.                                      |
+| 6   | **Errors & Recovery States**                        | **Calm Recovery Surface** inside timeline bottom (`ConversationReplyStatusView`): **Amber** (`systemOrange.opacity(0.09)`) for retryable / uncertain network states (Unknown ACK, stream interrupted, checking connection) vs **Soft Red** (`red.opacity(0.07)`) for non-retryable failed/rejected turns. Clear `44pt`-tall inline `Retry` or `Dismiss` button.                                                                                                                                                                                           | Preserves exact UX-03 copy (`LiveConversationCopy`) and Unknown ACK idempotency (never auto-resends).                                   |
 
 ---
 
@@ -171,7 +172,7 @@ Keep the existing Hielo-style morphing `+` attachment menu, `B3AttachmentLimits`
      - If the user already started typing a follow-up draft while generating, keep the Send icon visibly disabled (`opacity 0.4`) or show a subtle `"Wait for reply"` hint so typing doesn't trigger an accidental cancel, while the timeline's Stop button remains available at the bottom.
      - During `isSubmitting` (before cloud ACK), show a small `ProgressView()` inside the trailing circle (preventing duplicate submission).
 3. **Lightweight Helper Footnote:**
-   - Show `composerNote` (`"Sent messages are saved in your Ember Cloud conversation."` / `"Your message stays in this local demo."`) **only when `timeline.isEmpty`** (first-run reassurance). Once the user has an active conversation (`!timeline.isEmpty`), hide the footnote to reclaim `~22pt` of vertical space and reduce visual noise. *(Note: confirm no test requires `composerNote` after first turn—verified in §7).*
+   - Show `composerNote` (`"Sent messages are saved in your Ember Cloud conversation."` / `"Your message stays in this local demo."`) **only when `timeline.isEmpty`** (first-run reassurance). Once the user has an active conversation (`!timeline.isEmpty`), hide the footnote to reclaim `~22pt` of vertical space and reduce visual noise. _(Note: confirm no test requires `composerNote` after first turn—verified in §7)._
 4. **320pt Narrow-Width Safety for `+` Morphing Menu:**
    - Ensure `ConversationAttachmentPopoverOverlay` clamps `destinationRect` width to `min(272, containerSize.width - 28)` so the morphing menu never crowds edges at `320pt`.
 
@@ -192,7 +193,7 @@ Answer **"What can Ember actually do for me?"** with a warm, restrained invitati
      1. `brain.head.profile` **Remember a preference** — `"Remember that I prefer concise bullet-point summaries with clear next steps."`
      2. `sun.horizon` **Set a morning brief** — `"Prepare a daily morning brief for me at 8:00 AM."`
      3. `checklist` **Turn notes or files into action** — `"Turn these notes into clear, prioritized action items."`
-     *(Note: `15-minute follow-up` remains available via chat or Schedules sheet; keeping 3 prompts prevents scrolling overflow on 320pt/375pt.)*
+        _(Note: `15-minute follow-up` remains available via chat or Schedules sheet; keeping 3 prompts prevents scrolling overflow on 320pt/375pt.)_
    - **When V1 Live Cloud (`LIVE CLOUD` / `!isV2Capable` or `scheduleStore.isEndpointUnavailable`):**
      1. `checklist` **Organize notes** — `"Turn these notes into clear, prioritized action items."`
      2. `calendar.day.timeline.left` **Plan your priorities** — `"Help me break down today’s priorities into three concrete steps."`
@@ -432,52 +433,55 @@ AFTER (375pt / 320pt — Dark Mode + Accessibility Large / AX3)
 
 #### Width Comparison: Empty State (`320pt` / `375pt` / `393pt` — V2 Staging)
 
-| Width | Before (`main` @ `f37ffc6`) | After (UX-04 Prototype) |
-| --- | --- | --- |
+| Width                 | Before (`main` @ `f37ffc6`)                                   | After (UX-04 Prototype)                                     |
+| --------------------- | ------------------------------------------------------------- | ----------------------------------------------------------- |
 | **320pt** (`320×568`) | ![Before 320pt V2 Empty](assets/ux04/before-320-v2-empty.png) | ![After 320pt V2 Empty](assets/ux04/after-320-v2-empty.png) |
 | **375pt** (`375×667`) | ![Before 375pt V2 Empty](assets/ux04/before-375-v2-empty.png) | ![After 375pt V2 Empty](assets/ux04/after-375-v2-empty.png) |
 | **393pt** (`393×852`) | ![Before 393pt V2 Empty](assets/ux04/before-393-v2-empty.png) | ![After 393pt V2 Empty](assets/ux04/after-393-v2-empty.png) |
 
 #### Environment-Honest Empty State (`393pt` — V2 Staging vs. V1 Live Cloud)
 
-| V2 Staging (Memory, Briefs, Schedules Enabled) | V1 Live Cloud (No Memory / Schedule Promises) |
-| --- | --- |
+| V2 Staging (Memory, Briefs, Schedules Enabled)              | V1 Live Cloud (No Memory / Schedule Promises)               |
+| ----------------------------------------------------------- | ----------------------------------------------------------- |
 | ![After 393pt V2 Empty](assets/ux04/after-393-v2-empty.png) | ![After 393pt V1 Empty](assets/ux04/after-393-v1-empty.png) |
 
 #### Width Comparison: Normal Chat + Active Task + Outcome (`320pt` / `375pt` / `393pt`)
 
-| Width | Before (`main` @ `f37ffc6`) | After (UX-04 Prototype) |
-| --- | --- | --- |
+| Width                 | Before (`main` @ `f37ffc6`)                                     | After (UX-04 Prototype)                                       |
+| --------------------- | --------------------------------------------------------------- | ------------------------------------------------------------- |
 | **320pt** (`320×568`) | ![Before 320pt Chat Task](assets/ux04/before-320-chat-task.png) | ![After 320pt Chat Task](assets/ux04/after-320-chat-task.png) |
 | **375pt** (`375×667`) | ![Before 375pt Chat Task](assets/ux04/before-375-chat-task.png) | ![After 375pt Chat Task](assets/ux04/after-375-chat-task.png) |
 | **393pt** (`393×852`) | ![Before 393pt Chat Task](assets/ux04/before-393-chat-task.png) | ![After 393pt Chat Task](assets/ux04/after-393-chat-task.png) |
 
 #### Key Conversation States (`393pt` — Streaming, Long/Recovery, Dark Mode) & `320pt` Accessibility Large
 
-| Scenario | Before (`main` @ `f37ffc6`) | After (UX-04 Prototype) |
-| --- | --- | --- |
-| **Streaming Response (`393pt`)** | ![Before 393pt Streaming](assets/ux04/before-393-streaming.png) | ![After 393pt Streaming](assets/ux04/after-393-streaming.png) |
+| Scenario                                            | Before (`main` @ `f37ffc6`)                                       | After (UX-04 Prototype)                                         |
+| --------------------------------------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------- |
+| **Streaming Response (`393pt`)**                    | ![Before 393pt Streaming](assets/ux04/before-393-streaming.png)   | ![After 393pt Streaming](assets/ux04/after-393-streaming.png)   |
 | **Long Chat + Jump-to-Latest + Recovery (`393pt`)** | ![Before 393pt Long Error](assets/ux04/before-393-long-error.png) | ![After 393pt Long Error](assets/ux04/after-393-long-error.png) |
-| **Dark Mode (`393pt`)** | ![Before 393pt Dark](assets/ux04/before-393-dark.png) | ![After 393pt Dark](assets/ux04/after-393-dark.png) |
-| **Accessibility Large Dynamic Type (`320pt`)** | ![Before 320pt A11y Large](assets/ux04/before-320-a11y-large.png) | ![After 320pt A11y Large](assets/ux04/after-320-a11y-large.png) |
+| **Dark Mode (`393pt`)**                             | ![Before 393pt Dark](assets/ux04/before-393-dark.png)             | ![After 393pt Dark](assets/ux04/after-393-dark.png)             |
+| **Accessibility Large Dynamic Type (`320pt`)**      | ![Before 320pt A11y Large](assets/ux04/before-320-a11y-large.png) | ![After 320pt A11y Large](assets/ux04/after-320-a11y-large.png) |
 
 ---
 
 ## 6. Interaction, Accessibility, & Localization Notes
 
 ### 6.1 Preserved Contracts & Behaviors
+
 - **UX-02 Smart Scrolling (`ConversationTimelineScrollState`):** Unchanged. Near-bottom auto-follow, user scroll-up detachment, `Jump to Latest` `44×44pt` button, and foreground/Dynamic Type bottom settling remain intact. Note: removing the card border on Ember replies reduces vertical height changes per streaming token and keeps scroll anchor math cleaner.
 - **UX-03 Reliability & Copy (`LiveConversationCopy`):** Unchanged. `pendingOutgoingText` bubble, `unknownAcknowledgement` caution banner, rejected-draft restoration, SSE-to-polling fallback, and server-authoritative cancellation remain untouched.
 - **Data Truthfulness:** `TaskActivityCard`, `OutcomeCard`, and `SessionTaskPendingReferenceCard` only render verified DTO fields. Pending/unavailable `task_reference` and `commitment_reference` rows never leak raw UUIDs in primary text (and `commitmentReference` follows [UX-01](../product/ios/UX01_COMMITMENT_MAPPING_RESEARCH.md)).
 - **Attachments & Transport:** `B3AttachmentLimits`, photo/camera/file pickers, and upload staging (`LiveConversationHostModel`) remain unchanged.
 
 ### 6.2 Accessibility (VoiceOver, Dynamic Type, Reduce Motion)
+
 - **Single-element message grouping (iOS 27 UI test & VoiceOver stability):** Keep `.accessibilityElement(children: .combine)` and `.accessibilityIdentifier("conversation-message-user")` / `"conversation-message-ember"` on each message container, with `"You"` / `"Ember"` included in the accessibility label even though `"You"` is no longer drawn visibly inside the blue bubble.
 - **Minimum `44×44pt` hit areas:** Applied to header `⋯` menu, composer `+`, composer Send/Stop, attachment chip remove buttons, Jump-to-Latest, and inline card action buttons.
 - **Dynamic Type (`320pt`–`393pt`):** Header uses `ViewThatFits` so `environmentBadge` drops below `"Ember"` when horizontal space is exhausted; `OutcomeCard` footer buttons (`Copy`, `Share`, `Open N files`) wrap via `ViewThatFits` / vertical fallback at `AX` sizes; composer `TextField` keeps `.lineLimit(1...6)`.
 - **Reduce Motion:** Respect `@Environment(\.accessibilityReduceMotion)` for composer pill transitions, Jump-to-Latest reveal, and attachment menu collapse (already respected in `ConversationAttachmentPopoverOverlay` & `ConversationTimelineView`).
 
 ### 6.3 Localization (`en` & `zh-Hans`)
+
 - Localize hardcoded `"Cloud activity"` (`LiveConversationHost.swift#L1174`) via `conversation.activity.cloud` (`"Cloud activity"` / `"云端动态"`).
 - Add localized keys in `Conversation.xcstrings` for:
   - Header subtitle (`"Personal AI agent"` / `"个人 AI 伙伴"`)
@@ -521,6 +525,6 @@ Phase 2 begins **only after UI/UX Lead + CTO approval** of this proposal, split 
 
 1. **Header `⋯` Menu vs Direct Shortcuts (Test Impact):** Moving `Memory`, `Schedules`, and `Sign out` into the header `⋯` menu resolves `320pt`/`375pt` crowding and sub-`44pt` tap targets, and requires updating `B3ChatTasksIntegrationUITests` (`live-conversation-open-memory`) and `LiveModeLaunchUITests` (`live-conversation-sign-out`) to open `live-conversation-menu` first. **Approve moving all three into `⋯` (with optional subtle dot indicator on `⋯` when a schedule run is in flight)?**
 2. **Mock Disclosure Placement in Chat (`MockOnlyBanner` vs Compact Header Pill):** In `--ember-mock-chat-tasks`, replacing the full 90pt `MockOnlyBanner` at the top of Chat with a compact `MOCK ONLY` header pill (`accessibilityIdentifier("mock-only-banner")`) prevents the `375pt` header collapse seen in `before-375-chat-dark-a11y.png` while keeping `MOCK ONLY` permanently visible (and keeping full `MockOnlyBanner` on Onboarding, Task Detail, and Sheets). **Approve compact `MOCK ONLY` pill in Chat header?**
-3. **V1 Empty-State Prompts:** Confirm the 3 V1-only starter prompts (*Organize notes*, *Plan priorities*, *Analyze a file*) and confirm whether V1 should hide Memory/Schedules from the `⋯` menu or keep them visible with an explicit `"V1 unavailable"` state inside the sheet.
+3. **V1 Empty-State Prompts:** Confirm the 3 V1-only starter prompts (_Organize notes_, _Plan priorities_, _Analyze a file_) and confirm whether V1 should hide Memory/Schedules from the `⋯` menu or keep them visible with an explicit `"V1 unavailable"` state inside the sheet.
 4. **Hiding `composerNote` After First Turn:** Confirm showing `"Sent messages are saved in your Ember Cloud conversation."` only when `timeline.isEmpty` (and hiding it once conversation begins to keep the composer light).
 5. **User Message Bubble Treatment (Soft Tinted Pill vs. Solid Accent Fill):** The §5.3 prototype renders demonstrate a soft-tinted user pill (`Color.accentColor.opacity(0.12)` light / `0.24` dark with `.primary` text) on a `systemBackground` canvas so Ember's editorial prose and structured Result/Task cards remain calm. **Approve the soft-tinted pill + `systemBackground` chat canvas, or prefer keeping solid `Color.accentColor` user bubbles on `systemGroupedBackground`?**

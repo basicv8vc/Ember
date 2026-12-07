@@ -20,11 +20,11 @@ Treat the submitted Muse walkthrough stills as reference for understated bubbles
 
 ## 2. Three core screens (illustrative, not server data)
 
-| State | Primary hierarchy | Secondary hierarchy | No-go |
-| --- | --- | --- | --- |
-| Chat first run | Ember identity → short inviting headline → current-capability examples → Composer | Chat/Tasks native tabs, environment info | Empty fake destinations, misleading broad promises, cluttered hero cards |
-| Active conversation | Clear user/Agent turns → small **true** work summary if known → actionable server Task card → Composer | Inline real Activity, stable recovery/cancellation state | Synthetic step count, fabricated ETA, unverified "Done" |
-| Tasks | Needs your input → in progress → recently completed with reachable result | Existing detail/actions, contextual status | Raw UUIDs in title area, arbitrary progress %, duplicate approval UI |
+| State               | Primary hierarchy                                                                                      | Secondary hierarchy                                      | No-go                                                                    |
+| ------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Chat first run      | Ember identity → short inviting headline → current-capability examples → Composer                      | Chat/Tasks native tabs, environment info                 | Empty fake destinations, misleading broad promises, cluttered hero cards |
+| Active conversation | Clear user/Agent turns → small **true** work summary if known → actionable server Task card → Composer | Inline real Activity, stable recovery/cancellation state | Synthetic step count, fabricated ETA, unverified "Done"                  |
+| Tasks               | Needs your input → in progress → recently completed with reachable result                              | Existing detail/actions, contextual status               | Raw UUIDs in title area, arbitrary progress %, duplicate approval UI     |
 
 **Data integrity:** The reference examples show illustrative task names and counts. In production use the authoritative SessionTaskStore / Task & Run DTOs; hide unknown counts; preserve pending/unknown-ACK and mock badges. On default V1 API, unavailable V2 capabilities must be disclosed, not shown as completed.
 
@@ -32,17 +32,17 @@ Treat the submitted Muse walkthrough stills as reference for understated bubbles
 
 The Founder chose **A: black, white and gray minimalism**. Previous cream, blush and terracotta palettes are rejected. Reference values are targets, not a license to bypass native contrast or accessibility:
 
-| Role | Light reference | Dark reference | Usage |
-| --- | --- | --- | --- |
-| Canvas | `#FAFAFA` | `#111111` | Neutral Chat background |
-| Paper | `#FFFFFF` | `#202020` | Composer / result surfaces |
-| Assistant bubble | `#F3F3F3` | `#292929` | Quiet message grouping |
-| User bubble | `#E9E9E9` | `#383838` | Distinct, soft, highly readable |
-| Hairline | `#E3E3E3` | `#414141` | Only where needed |
-| Primary ink | `#171717` | `#F5F5F5` | Body text, icon identity |
-| Secondary ink | adaptive semantic secondary | adaptive semantic secondary | Supporting metadata |
-| Primary action | `#171717` | `#F5F5F5` | Send / selected CTA; foreground inverses |
-| Status | native semantic warning/success/error | native semantic warning/success/error | **Do not** make failure/warnings gray-only |
+| Role             | Light reference                       | Dark reference                        | Usage                                      |
+| ---------------- | ------------------------------------- | ------------------------------------- | ------------------------------------------ |
+| Canvas           | `#FAFAFA`                             | `#111111`                             | Neutral Chat background                    |
+| Paper            | `#FFFFFF`                             | `#202020`                             | Composer / result surfaces                 |
+| Assistant bubble | `#F3F3F3`                             | `#292929`                             | Quiet message grouping                     |
+| User bubble      | `#E9E9E9`                             | `#383838`                             | Distinct, soft, highly readable            |
+| Hairline         | `#E3E3E3`                             | `#414141`                             | Only where needed                          |
+| Primary ink      | `#171717`                             | `#F5F5F5`                             | Body text, icon identity                   |
+| Secondary ink    | adaptive semantic secondary           | adaptive semantic secondary           | Supporting metadata                        |
+| Primary action   | `#171717`                             | `#F5F5F5`                             | Send / selected CTA; foreground inverses   |
+| Status           | native semantic warning/success/error | native semantic warning/success/error | **Do not** make failure/warnings gray-only |
 
 Ember's flame is **monochrome black/white**, not orange. Brand recognition comes from silhouette, typography, rhythm, and behavior—not an accent color.
 
@@ -52,7 +52,7 @@ Ember's flame is **monochrome black/white**, not orange. Brand recognition comes
 
 - Use native San Francisco/dynamic type, no bundled custom font. Display 30–36pt concept; screen titles ~28pt; body 15–17pt; captions 11–13pt, with Dynamic Type rather than fixed font sizes in implementation.
 - 8pt spacing rhythm; horizontal page inset ~16–20pt; 44×44pt minimum actual touch targets; max readable message content ~680pt.
-- Soft 16–20pt corners for conversation and Task/Result; Composer pill 26–28pt; subtle shadows *only* if they convey depth, not as decoration.
+- Soft 16–20pt corners for conversation and Task/Result; Composer pill 26–28pt; subtle shadows _only_ if they convey depth, not as decoration.
 - Prefer content structure, breathing room and text quality over animated mascots, gradients or bright UI accents. No orange brand surfaces; semantic warnings may retain orange where needed.
 - iOS deployment target is **17.0**. Keep the native `TabView` for Chat / Tasks as the V1 baseline. Newer iOS system affordances are progressive enhancements; don't require Liquid Glass or a custom Floating Tab Bar.
 

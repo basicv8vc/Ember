@@ -125,12 +125,7 @@ function isPublicIPv6Hextets(groups: readonly number[]): boolean {
   if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
     const hi = groups[6]!;
     const lo = groups[7]!;
-    return isPublicIPv4Octets([
-      (hi >> 8) & 0xff,
-      hi & 0xff,
-      (lo >> 8) & 0xff,
-      lo & 0xff,
-    ]);
+    return isPublicIPv4Octets([(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff]);
   }
   return true;
 }
@@ -144,7 +139,10 @@ export function isValidPublicHttpUrl(rawUrl: string): boolean {
     if (parsed.username !== '' || parsed.password !== '') {
       return false;
     }
-    let host = parsed.hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+    let host = parsed.hostname
+      .trim()
+      .toLowerCase()
+      .replace(/^\[|\]$/g, '');
     while (host.endsWith('.')) {
       host = host.slice(0, -1);
     }
@@ -188,7 +186,8 @@ export const WebSourceUrlSchema = z
   .min(1)
   .max(WEB_EVIDENCE_LIMITS.maxUrlChars)
   .refine(isValidPublicHttpUrl, {
-    message: 'url must be a public http or https URL without embedded credentials or private/local hosts',
+    message:
+      'url must be a public http or https URL without embedded credentials or private/local hosts',
   });
 
 export const WebSourceSchema = z.strictObject({

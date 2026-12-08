@@ -1313,7 +1313,13 @@ export function parsePythonAgentStepChoice(
     throw new ModelGatewayFailure('model_invalid_output');
   }
 
-  const trimmed = rawContent.trim();
+  // Strip leaked DeepSeek internal DSML tool-call markup if a model emits it in plain text.
+  const sanitizedContent = rawContent.replace(/<[｜|]+DSML[｜|]+[\s\S]*$/u, '').trim();
+  if (sanitizedContent.length === 0) {
+    throw new ModelGatewayFailure('model_invalid_output');
+  }
+
+  const trimmed = sanitizedContent;
   const firstLine =
     trimmed
       .split(/\r?\n/)

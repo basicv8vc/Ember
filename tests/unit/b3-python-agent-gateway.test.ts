@@ -7,6 +7,7 @@ import {
   DELEGATE_NOTES_TOOL_NAME,
   DELEGATE_PYTHON_TOOL_NAME,
   DELEGATION_TOOLS,
+  DeepSeekModelGateway,
   FakeModelGateway,
   MODEL_LIMITS,
   ModelInputRefused,
@@ -492,5 +493,76 @@ describe('B3-B1 controlled Python delegation and agent step gateway', () => {
     );
     expect(second.output.kind).toBe('final');
     expect(second.simulated).toBe(true);
+  });
+
+  it('DeepSeek stepPythonAgent sends tool_choice none after prior tool calls when remainingPythonCalls is 0 and strips leaked DSML markup', async () => {
+    const stub = stubFetch(() =>
+      Promise.resolve(
+        response(200, {
+          model: 'deepseek-chat',
+          choices: [
+            {
+              message: {
+                content:
+                  'PyPI works, but other hosts were reset by the sandbox proxy.\n\n<｜DSML｜ calls><｜DSML｜ invoke name="run_python_script"></｜DSML｜ calls>',
+              },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: { prompt_tokens: 120, completion_tokens: 40 },
+        }),
+      ),
+    );
+
+    const deepseek = new DeepSeekModelGateway({
+      apiKey: VALID_KEY,
+      modelId: 'deepseek-chat',
+      rate: {
+        providerId: 'deepseek',
+        modelId: 'deepseek-chat',
+        inputMicroUsdPerMillion: 280_000,
+        outputMicroUsdPerMillion: 420_000,
+        rateVersion: 'deepseek-test-rate',
+        provenance: 'invoice_verified',
+        source: 'unit test',
+      },
+      fetchImpl: stub.fetchImpl,
+      isAuthorized: () => true,
+    });
+
+    const result = await deepseek.stepPythonAgent(
+      stepInput({
+        remainingPythonCalls: 0,
+        messages: [
+          {
+            role: 'assistant',
+            text: '',
+            toolCalls: [
+              {
+                id: 'call_1',
+                name: RUN_PYTHON_TOOL_NAME,
+                argumentsJson: JSON.stringify({ code: 'print("probe")' }),
+              },
+            ],
+          },
+          { role: 'tool', toolCallId: 'call_1', text: '{"exit_code":0,"stdout":"ok"}' },
+        ],
+      }),
+      new AbortController().signal,
+    );
+
+    const reqBody = JSON.parse(String(stub.calls[0]?.init?.body ?? '{}')) as {
+      tools?: unknown[];
+      tool_choice?: string;
+    };
+    expect(reqBody.tools).toEqual(PYTHON_AGENT_TOOLS);
+    expect(reqBody.tool_choice).toBe('none');
+    expect(result.output.kind).toBe('final');
+    if (result.output.kind === 'final') {
+      expect(result.output.detailText).toBe(
+        'PyPI works, but other hosts were reset by the sandbox proxy.',
+      );
+      expect(result.output.detailText).not.toContain('DSML');
+    }
   });
 });

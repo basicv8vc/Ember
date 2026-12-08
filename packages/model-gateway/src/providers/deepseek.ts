@@ -423,10 +423,19 @@ export class DeepSeekModelGateway implements ModelGateway {
       input.maxOutputTokens ?? MODEL_LIMITS.pythonAgentMaxOutputTokens,
       MODEL_LIMITS.pythonAgentMaxOutputTokens,
     );
+    const hasPriorToolMessages = input.messages.some(
+      (message) =>
+        message.role === 'tool' ||
+        (message.role === 'assistant' && (message.toolCalls?.length ?? 0) > 0),
+    );
     const body = this.#serializePayload({
       messages: buildPythonAgentMessages(input),
       maxTokens,
-      tools: input.remainingPythonCalls > 0 ? PYTHON_AGENT_TOOLS : undefined,
+      ...(input.remainingPythonCalls > 0
+        ? { tools: PYTHON_AGENT_TOOLS, toolChoice: 'auto' as const }
+        : hasPriorToolMessages
+          ? { tools: PYTHON_AGENT_TOOLS, toolChoice: 'none' as const }
+          : {}),
     });
 
     return await this.#sendChatCompletion(body, signal, (choice) =>

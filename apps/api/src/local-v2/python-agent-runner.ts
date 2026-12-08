@@ -414,6 +414,14 @@ export async function executeV2PythonAgentTask(
   const sandboxConfig = resolveV2SandboxConfig(env);
 
   if (sandboxConfig.kind === 'disabled') {
+    console.warn(
+      JSON.stringify({
+        event: 'v2.python_agent.failed',
+        taskId: claim.targetId,
+        reasonCode: sandboxConfig.reason,
+        stage: 'config',
+      }),
+    );
     return { status: 'failed', reasonCode: sandboxConfig.reason };
   }
 
@@ -421,6 +429,14 @@ export async function executeV2PythonAgentTask(
     sandboxConfig.kind === 'daytona' &&
     !sandboxConfig.allowedTenants.has(claim.tenantId.toLowerCase())
   ) {
+    console.warn(
+      JSON.stringify({
+        event: 'v2.python_agent.failed',
+        taskId: claim.targetId,
+        reasonCode: 'sandbox_tenant_not_allowed',
+        stage: 'tenant_allowlist',
+      }),
+    );
     return { status: 'failed', reasonCode: 'sandbox_tenant_not_allowed' };
   }
 
@@ -968,9 +984,24 @@ export async function executeV2PythonAgentTask(
     };
   };
 
+  let caughtErrorSummary: {
+    readonly errorName: string;
+    readonly errorCode: string | null;
+    readonly errorMessage: string;
+  } | null = null;
   try {
     outcome = await runLoop();
   } catch (error) {
+    const rawMsg = error instanceof Error ? error.message : String(error);
+    const sanitizedMsg = rawMsg
+      .replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]')
+      .replace(/dtn_[A-Za-z0-9_-]+/g, 'dtn_[REDACTED]')
+      .slice(0, 240);
+    caughtErrorSummary = {
+      errorName: error instanceof Error ? error.name : typeof error,
+      errorCode: isDomainError(error) ? error.code : null,
+      errorMessage: sanitizedMsg,
+    };
     if (abortReason !== null) {
       outcome = { status: 'failed', reasonCode: abortReason };
     } else if (error instanceof ModelInputRefused) {
@@ -1043,6 +1074,19 @@ export async function executeV2PythonAgentTask(
               ? outcome.reasonCode
               : `${outcome.reasonCode.slice(0, 108)}:${suffix}`,
           };
+  }
+
+  if (outcome.status === 'failed') {
+    console.warn(
+      JSON.stringify({
+        event: 'v2.python_agent.failed',
+        taskId: claim.targetId,
+        runId,
+        sandboxMode: sandboxConfig.kind,
+        reasonCode: outcome.reasonCode,
+        ...(caughtErrorSummary === null ? {} : caughtErrorSummary),
+      }),
+    );
   }
 
   return outcome;

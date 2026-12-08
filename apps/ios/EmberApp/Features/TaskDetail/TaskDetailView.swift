@@ -691,6 +691,16 @@ private struct SessionTaskDetailContent: View {
                         valueIdentifier: "task-detail-attempts"
                     )
 
+                    if let serverErrorCode = TaskDetailPresentation.latestServerErrorCode(in: events) {
+                        technicalDetailRow(
+                            labelKey: "tasks.detail.error_code_prefix",
+                            value: serverErrorCode.rawValue,
+                            monospaced: true,
+                            selectable: true,
+                            valueIdentifier: "task-detail-technical-error-code"
+                        )
+                    }
+
                     if let createdAt = ConversationCardFormatting.date(from: task.createdAt) {
                         technicalDetailRow(
                             labelKey: "tasks.detail.created_at",

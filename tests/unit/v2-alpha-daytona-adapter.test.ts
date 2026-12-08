@@ -1653,7 +1653,8 @@ describe('V2 Sandbox Configuration & Daytona Adapter Safety (Agent F)', () => {
           duration_ms: 120,
           stdout: `step ${i} output: ${'y'.repeat(1_800)}`,
           stderr: '',
-          output_files: i === 20 ? [{ filename: 'chart.png', size_bytes: 1024, media_type: 'image/png' }] : [],
+          output_files:
+            i === 20 ? [{ filename: 'chart.png', size_bytes: 1024, media_type: 'image/png' }] : [],
         }),
       });
     }

@@ -499,7 +499,9 @@ describe('V2-M1-A1 shared runtime contracts, validators & unified migrations', (
     expect(upgraded.appliedVersions).toEqual([12]);
     expect(
       db
-        .prepare("SELECT operation_id, attempt_no, state FROM model_attempts WHERE subject_id = 'task-1'")
+        .prepare(
+          "SELECT operation_id, attempt_no, state FROM model_attempts WHERE subject_id = 'task-1'",
+        )
         .all(),
     ).toEqual([{ operation_id: 'op-6', attempt_no: 6, state: 'settled' }]);
 

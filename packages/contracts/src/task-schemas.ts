@@ -99,13 +99,12 @@ export const PYTHON_AGENT_LIMITS = Object.freeze({
     'image/gif',
   ] as const),
   maxSandboxesPerRun: 1,
-  // Current AgentHeadDO SQLite schema enforces model_attempts.attempt_no BETWEEN 1 AND 6;
-  // raising beyond 6 requires a dedicated DO SQLite migration relaxing that CHECK constraint.
-  maxPythonExecsPerRun: 5,
-  maxLlmCallsPerRun: 6,
+  // High loop-safety ceilings; actual execution is bounded by task budget, deadline, and context folding.
+  maxPythonExecsPerRun: 25,
+  maxLlmCallsPerRun: 30,
   maxSandboxesPerTask: 2,
-  maxPythonExecsPerTask: 5,
-  maxLlmCallsPerTask: 6,
+  maxPythonExecsPerTask: 30,
+  maxLlmCallsPerTask: 35,
   maxTaskCostMicroUsd: 30_000,
   maxOutputArtifactsPerTask: 5,
   maxFilenameChars: 128,

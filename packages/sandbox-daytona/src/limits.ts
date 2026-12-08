@@ -20,8 +20,8 @@ export const DAYTONA_SANDBOX_CLASSES = Object.freeze({
 } as const);
 
 export const DAYTONA_SANDBOX_LIMITS = Object.freeze({
-  /** Maximum wall-clock lifetime of one sandbox. Mirrors the Ember PoC budget ceiling. */
-  maxSandboxLifetimeSec: 120,
+  /** Maximum wall-clock lifetime of one sandbox (5 minutes, matching maxTtlMinutes). */
+  maxSandboxLifetimeSec: 300,
   /** Below this a sandbox is useless: cold start alone can consume the whole budget. */
   minSandboxLifetimeSec: 10,
   /** Maximum concurrent *live* sandboxes this provider instance will allocate. */

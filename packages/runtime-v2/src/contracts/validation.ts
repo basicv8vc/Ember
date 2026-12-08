@@ -190,7 +190,7 @@ export const MarkAttemptSentRequestSchema = z.strictObject({
   scope: AgentHeadTenantScopeSchema,
   subjectType: z.enum(['turn', 'task']),
   subjectId: IdSchema,
-  attemptNo: z.number().int().min(1).max(6),
+  attemptNo: z.number().int().min(1).max(1_000),
   operationId: IdSchema,
   leaseEpoch: SafeNonNegIntSchema,
   leaseOwner: z.string().min(1).max(128),
@@ -308,14 +308,14 @@ export const CommitTurnRequestSchema = z.strictObject({
   turnId: IdSchema,
   leaseEpoch: SafeNonNegIntSchema,
   leaseOwner: z.string().min(1).max(128),
-  attemptNo: z.number().int().min(1).max(6),
+  attemptNo: z.number().int().min(1).max(1_000),
   operationId: IdSchema,
   settlement: TurnSettlementSchema,
   result: TurnCommitResultSchema,
 });
 
 export const DurableTurnOutcomeSchema = z.strictObject({
-  attemptNo: z.number().int().min(1).max(6),
+  attemptNo: z.number().int().min(1).max(1_000),
   operationId: IdSchema,
   settlement: TurnSettlementSchema,
   status: z.enum(['completed', 'failed', 'aborted_for_retry_or_reconcile']),
@@ -341,7 +341,7 @@ export const DurableTaskOutcomeSchema = z
     simulated: z.boolean().optional(),
     truncated: z.boolean().optional(),
     reasonCode: z.string().min(1).max(128).optional(),
-    attemptNo: z.number().int().min(1).max(6).optional(),
+    attemptNo: z.number().int().min(1).max(1_000).optional(),
     operationId: IdSchema.optional(),
     settlement: TurnSettlementSchema.optional(),
   })

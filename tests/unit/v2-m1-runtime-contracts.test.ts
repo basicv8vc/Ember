@@ -98,7 +98,7 @@ describe('V2-M1-A1 shared runtime contracts, validators & unified migrations', (
   it('upgrades existing Agent Head storage for device execution and detects checksum drift', () => {
     const { storage, db } = createInMemoryDoStorage();
     const steps = createDefaultAgentHeadMigrations();
-    expect(steps.map((s) => s.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(steps.map((s) => s.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
 
     const first = applyAgentHeadMigrations(storage, steps.slice(0, 2), 1_700_000_000_000);
     expect(first.appliedVersions).toEqual([1, 2]);
@@ -123,7 +123,7 @@ describe('V2-M1-A1 shared runtime contracts, validators & unified migrations', (
       VALUES ('existing-device-task', 'owner', 'device')`);
 
     const nativeUpgrade = applyAgentHeadMigrations(storage, steps, 1_700_000_006_000);
-    expect(nativeUpgrade.appliedVersions).toEqual([4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(nativeUpgrade.appliedVersions).toEqual([4, 5, 6, 7, 8, 9, 10, 11, 12]);
     expect(
       db
         .prepare(
@@ -134,7 +134,7 @@ describe('V2-M1-A1 shared runtime contracts, validators & unified migrations', (
 
     const replay = applyAgentHeadMigrations(storage, steps, 1_700_000_005_000);
     expect(replay.appliedVersions).toEqual([]);
-    expect(replay.alreadyAppliedVersions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(replay.alreadyAppliedVersions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
 
     const tables = db
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name ASC")
@@ -451,8 +451,8 @@ describe('V2-M1-A1 shared runtime contracts, validators & unified migrations', (
     expect(
       checkTaskModelLimits({
         taskKind: 'python.agent',
-        existingTaskAttempts: 6,
-        existingRunAttempts: 6,
+        existingTaskAttempts: 30,
+        existingRunAttempts: 30,
         existingTaskCostMicroUsd: 5_000,
         candidateReserveMicroUsd: 500,
       }),
@@ -467,5 +467,66 @@ describe('V2-M1-A1 shared runtime contracts, validators & unified migrations', (
         candidateReserveMicroUsd: 2_500,
       }),
     ).toEqual({ allowed: false, reason: 'cost_ceiling_exceeded' });
+  });
+
+  it('migration v12 preserves existing model_attempts rows and allows long-horizon attempt_no >= 7', () => {
+    const { storage, db } = createInMemoryDoStorage();
+    const steps = createDefaultAgentHeadMigrations();
+
+    // Apply v1..v11 first and insert an existing attempt row (attempt_no = 6).
+    applyAgentHeadMigrations(storage, steps.slice(0, 11), 1_700_000_000_000);
+    db.exec(`INSERT INTO model_attempts (
+      subject_type, subject_id, attempt_no, operation_id, principal_id, utc_day, lease_epoch,
+      provider_id, model_label, rate_version, budget_mode, state, reserved_micro_usd, started_at_ms
+    ) VALUES (
+      'task', 'task-1', 6, 'op-6', 'principal-1', '2026-12-08', 1,
+      'openai', 'deepseek-chat', 'v1', 'real', 'settled', 1000, 1700000000000
+    )`);
+
+    // Before v12, attempt_no = 7 violates the old CHECK (attempt_no BETWEEN 1 AND 6).
+    expect(() =>
+      db.exec(`INSERT INTO model_attempts (
+        subject_type, subject_id, attempt_no, operation_id, principal_id, utc_day, lease_epoch,
+        provider_id, model_label, rate_version, budget_mode, state, reserved_micro_usd, started_at_ms
+      ) VALUES (
+        'task', 'task-1', 7, 'op-7', 'principal-1', '2026-12-08', 1,
+        'openai', 'deepseek-chat', 'v1', 'real', 'settled', 1000, 1700000001000
+      )`),
+    ).toThrow(/CHECK constraint failed/);
+
+    // Apply v12 and verify existing row is preserved while attempt_no = 7 and 30 succeed.
+    const upgraded = applyAgentHeadMigrations(storage, steps, 1_700_000_005_000);
+    expect(upgraded.appliedVersions).toEqual([12]);
+    expect(
+      db
+        .prepare("SELECT operation_id, attempt_no, state FROM model_attempts WHERE subject_id = 'task-1'")
+        .all(),
+    ).toEqual([{ operation_id: 'op-6', attempt_no: 6, state: 'settled' }]);
+
+    db.exec(`INSERT INTO model_attempts (
+      subject_type, subject_id, attempt_no, operation_id, principal_id, utc_day, lease_epoch,
+      provider_id, model_label, rate_version, budget_mode, state, reserved_micro_usd, started_at_ms
+    ) VALUES (
+      'task', 'task-1', 7, 'op-7', 'principal-1', '2026-12-08', 1,
+      'openai', 'deepseek-chat', 'v1', 'real', 'settled', 1000, 1700000001000
+    ), (
+      'task', 'task-1', 30, 'op-30', 'principal-1', '2026-12-08', 1,
+      'openai', 'deepseek-chat', 'v1', 'real', 'settled', 1000, 1700000002000
+    )`);
+
+    expect(
+      db.prepare("SELECT COUNT(*) AS count FROM model_attempts WHERE subject_id = 'task-1'").get(),
+    ).toEqual({ count: 3 });
+
+    // attempt_no = 0 must still fail closed.
+    expect(() =>
+      db.exec(`INSERT INTO model_attempts (
+        subject_type, subject_id, attempt_no, operation_id, principal_id, utc_day, lease_epoch,
+        provider_id, model_label, rate_version, budget_mode, state, reserved_micro_usd, started_at_ms
+      ) VALUES (
+        'task', 'task-1', 0, 'op-0', 'principal-1', '2026-12-08', 1,
+        'openai', 'deepseek-chat', 'v1', 'real', 'settled', 1000, 1700000003000
+      )`),
+    ).toThrow(/CHECK constraint failed/);
   });
 });

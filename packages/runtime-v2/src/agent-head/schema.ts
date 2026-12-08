@@ -1043,6 +1043,7 @@ export function createBudgetModePartitionDoMigration(
 
 export const DEFAULT_V2_TASK_ARTIFACTS_R2_MIGRATION_VERSION = 10;
 export const DEFAULT_MESSAGE_WEB_EVIDENCE_MIGRATION_VERSION = 11;
+export const DEFAULT_LONG_HORIZON_ATTEMPTS_MIGRATION_VERSION = 12;
 
 export const V2_TASK_ARTIFACTS_R2_STATEMENTS = [
   `ALTER TABLE v2_task_artifacts ADD COLUMN r2_key TEXT;`,
@@ -1094,6 +1095,70 @@ export function createMessageWebEvidenceMigration(
   };
 }
 
+export const V2_LONG_HORIZON_ATTEMPTS_STATEMENTS = [
+  `CREATE TABLE model_attempts_v12 (
+  subject_type            TEXT    NOT NULL CHECK (subject_type IN ('turn', 'task')),
+  subject_id              TEXT    NOT NULL,
+  attempt_no              INTEGER NOT NULL CHECK (attempt_no >= 1),
+  operation_id            TEXT    NOT NULL UNIQUE,
+  principal_id            TEXT    NOT NULL,
+  utc_day                 TEXT    NOT NULL,
+  lease_epoch             INTEGER NOT NULL CHECK (lease_epoch >= 0),
+  provider_id             TEXT    NOT NULL CHECK (provider_id IN ('fake', 'openai', 'openrouter')),
+  model_label             TEXT    NOT NULL,
+  rate_version            TEXT    NOT NULL,
+  budget_mode             TEXT    NOT NULL CHECK (budget_mode IN ('disabled_echo_only', 'simulated_full_protocol', 'real')),
+  state                   TEXT    NOT NULL CHECK (
+    state IN ('reserved', 'settled', 'unknown_billed', 'released', 'conservative_billed')
+  ),
+  outcome_code            TEXT,
+  reserved_micro_usd      INTEGER NOT NULL CHECK (reserved_micro_usd BETWEEN 0 AND 5000),
+  applied_cost_micro_usd  INTEGER,
+  observed_cost_micro_usd INTEGER,
+  input_tokens            INTEGER,
+  output_tokens           INTEGER,
+  billing_basis           TEXT,
+  overage_micro_usd       INTEGER NOT NULL DEFAULT 0 CHECK (overage_micro_usd >= 0),
+  settlement_revision     INTEGER NOT NULL DEFAULT 0 CHECK (settlement_revision >= 0),
+  global_grant_id         TEXT,
+  global_grant_expires_ms INTEGER,
+  global_synced_at_ms     INTEGER,
+  send_authorizing_at_ms  INTEGER,
+  send_started_at_ms      INTEGER,
+  started_at_ms           INTEGER NOT NULL,
+  settled_at_ms           INTEGER,
+  PRIMARY KEY (subject_type, subject_id, attempt_no)
+) WITHOUT ROWID;`,
+  `INSERT INTO model_attempts_v12 (
+  subject_type, subject_id, attempt_no, operation_id, principal_id, utc_day, lease_epoch,
+  provider_id, model_label, rate_version, budget_mode, state, outcome_code,
+  reserved_micro_usd, applied_cost_micro_usd, observed_cost_micro_usd, input_tokens,
+  output_tokens, billing_basis, overage_micro_usd, settlement_revision, global_grant_id,
+  global_grant_expires_ms, global_synced_at_ms, send_authorizing_at_ms, send_started_at_ms,
+  started_at_ms, settled_at_ms
+) SELECT
+  subject_type, subject_id, attempt_no, operation_id, principal_id, utc_day, lease_epoch,
+  provider_id, model_label, rate_version, budget_mode, state, outcome_code,
+  reserved_micro_usd, applied_cost_micro_usd, observed_cost_micro_usd, input_tokens,
+  output_tokens, billing_basis, overage_micro_usd, settlement_revision, global_grant_id,
+  global_grant_expires_ms, global_synced_at_ms, send_authorizing_at_ms, send_started_at_ms,
+  started_at_ms, settled_at_ms
+FROM model_attempts;`,
+  `DROP TABLE model_attempts;`,
+  `ALTER TABLE model_attempts_v12 RENAME TO model_attempts;`,
+] as const;
+
+export function createLongHorizonAttemptsMigration(
+  version = DEFAULT_LONG_HORIZON_ATTEMPTS_MIGRATION_VERSION,
+): AgentHeadMigrationStep {
+  return {
+    version,
+    name: 'v2_long_horizon_attempts',
+    statements: V2_LONG_HORIZON_ATTEMPTS_STATEMENTS,
+    checksum: computeMigrationChecksumSync(V2_LONG_HORIZON_ATTEMPTS_STATEMENTS),
+  };
+}
+
 export function createDefaultAgentHeadMigrations(): readonly AgentHeadMigrationStep[] {
   return [
     createAgentHeadBusinessDoMigration(),
@@ -1117,5 +1182,6 @@ export function createDefaultAgentHeadMigrations(): readonly AgentHeadMigrationS
     createBudgetModePartitionDoMigration(),
     createV2TaskArtifactsR2Migration(),
     createMessageWebEvidenceMigration(),
+    createLongHorizonAttemptsMigration(),
   ];
 }

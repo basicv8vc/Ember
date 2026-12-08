@@ -44,8 +44,142 @@ const DEFAULT_EXEC_TIMEOUT_MS = DAYTONA_SANDBOX_LIMITS.maxExecTimeoutMs;
 const DEFAULT_READY_DEADLINE_MS = DAYTONA_SANDBOX_LIMITS.maxReadyDeadlineMs;
 const DEFAULT_SANDBOX_LIFETIME_SEC = DAYTONA_SANDBOX_LIMITS.maxSandboxLifetimeSec;
 const TOOL_OUTPUT_MAX_CHARS = 2_048;
+const FOLD_KEEP_RECENT_PAIRS = 4;
+const FOLD_PREVIEW_MAX_CHARS = 160;
+const FOLD_TARGET_MESSAGES_CHARS = 16_000;
 const TASK_LEASE_RENEW_MS = 45_000;
 const MAX_HEARTBEAT_INTERVAL_MS = 15_000;
+
+function estimateMessagesChars(messages: readonly PythonAgentStepMessage[]): number {
+  let total = 0;
+  for (const msg of messages) {
+    total += msg.text.length;
+    if (msg.role === 'assistant' && msg.toolCalls !== undefined) {
+      for (const call of msg.toolCalls) {
+        total += call.name.length + call.argumentsJson.length;
+      }
+    }
+  }
+  return total;
+}
+
+function foldMessagesWithWindow(
+  messages: readonly PythonAgentStepMessage[],
+  keepRecentPairs: number,
+): readonly PythonAgentStepMessage[] {
+  const keepCount = Math.max(0, keepRecentPairs) * 2;
+  if (messages.length <= keepCount) {
+    return messages;
+  }
+
+  const foldBoundary = messages.length - keepCount;
+  const folded: PythonAgentStepMessage[] = [];
+  let stepIndex = 0;
+
+  for (let i = 0; i < messages.length; i += 1) {
+    const msg = messages[i]!;
+    if (i >= foldBoundary) {
+      folded.push(msg);
+      continue;
+    }
+
+    if (msg.role === 'assistant') {
+      stepIndex += 1;
+      const compactText =
+        msg.text.length > FOLD_PREVIEW_MAX_CHARS
+          ? `${msg.text.slice(0, FOLD_PREVIEW_MAX_CHARS)}…`
+          : msg.text;
+      const compactToolCalls = msg.toolCalls?.map((call) => ({
+        id: call.id,
+        name: call.name,
+        argumentsJson: JSON.stringify({
+          code: `# [folded step ${stepIndex} script, ${call.argumentsJson.length} chars]`,
+        }),
+      }));
+      folded.push({
+        role: 'assistant',
+        text: compactText,
+        ...(compactToolCalls === undefined ? {} : { toolCalls: compactToolCalls }),
+      });
+      continue;
+    }
+
+    if (msg.role === 'tool') {
+      let compactToolText =
+        msg.text.length > FOLD_PREVIEW_MAX_CHARS
+          ? `${msg.text.slice(0, FOLD_PREVIEW_MAX_CHARS)}…`
+          : msg.text;
+      try {
+        const parsed = JSON.parse(msg.text) as {
+          readonly exit_code?: unknown;
+          readonly timed_out?: unknown;
+          readonly duration_ms?: unknown;
+          readonly stdout?: unknown;
+          readonly stderr?: unknown;
+          readonly output_files?: unknown;
+        };
+        const stdoutStr = typeof parsed.stdout === 'string' ? parsed.stdout.trim() : '';
+        const stderrStr = typeof parsed.stderr === 'string' ? parsed.stderr.trim() : '';
+        compactToolText = JSON.stringify({
+          folded: true,
+          exit_code: parsed.exit_code ?? null,
+          timed_out: parsed.timed_out ?? false,
+          duration_ms: parsed.duration_ms ?? null,
+          output_files: Array.isArray(parsed.output_files) ? parsed.output_files : [],
+          ...(stdoutStr.length > 0
+            ? {
+                stdout_preview:
+                  stdoutStr.length > FOLD_PREVIEW_MAX_CHARS
+                    ? `${stdoutStr.slice(0, FOLD_PREVIEW_MAX_CHARS)}…`
+                    : stdoutStr,
+              }
+            : {}),
+          ...(stderrStr.length > 0
+            ? {
+                stderr_preview:
+                  stderrStr.length > FOLD_PREVIEW_MAX_CHARS
+                    ? `${stderrStr.slice(0, FOLD_PREVIEW_MAX_CHARS)}…`
+                    : stderrStr,
+              }
+            : {}),
+        });
+      } catch {
+        // Keep bounded fallback string when tool text is not JSON.
+      }
+      folded.push({
+        role: 'tool',
+        toolCallId: msg.toolCallId,
+        text: compactToolText,
+      });
+      continue;
+    }
+
+    folded.push(msg);
+  }
+
+  return folded;
+}
+
+/**
+ * Compresses older assistant+tool pairs in long-horizon Python runs while preserving the most
+ * recent pairs verbatim and keeping strict assistant(toolCalls) -> tool(toolCallId) pairing.
+ * Adaptively narrows the verbatim window if verbose steps would otherwise exceed the context budget.
+ */
+export function foldPythonAgentMessages(
+  messages: readonly PythonAgentStepMessage[],
+  keepRecentPairs = FOLD_KEEP_RECENT_PAIRS,
+): readonly PythonAgentStepMessage[] {
+  let candidate = foldMessagesWithWindow(messages, keepRecentPairs);
+  for (const fallbackPairs of [2, 1]) {
+    if (
+      fallbackPairs < keepRecentPairs &&
+      estimateMessagesChars(candidate) > FOLD_TARGET_MESSAGES_CHARS
+    ) {
+      candidate = foldMessagesWithWindow(messages, fallbackPairs);
+    }
+  }
+  return candidate;
+}
 
 const PYTHON_RUNNER_BOOTSTRAP = [
   'import os, runpy',
@@ -641,7 +775,7 @@ export async function executeV2PythonAgentTask(
         prompt: taskInput.prompt ?? '',
         ...(taskInput.instructions === undefined ? {} : { instructions: taskInput.instructions }),
         inputFiles,
-        messages,
+        messages: foldPythonAgentMessages(messages),
         maxOutputTokens: MODEL_LIMITS.pythonAgentMaxOutputTokens,
         remainingPythonCalls,
       };

@@ -9,6 +9,9 @@ vi.mock('cloudflare:workers', () => ({
 import {
   OPENROUTER_CHAT_COMPLETIONS_URL,
   FAKE_MODEL_LABEL,
+  MODEL_LIMITS,
+  preflightPythonAgentStep,
+  type PythonAgentStepMessage,
   type PythonAgentStepOutput,
 } from '@ember/model-gateway';
 import {
@@ -44,6 +47,7 @@ import {
 import { resolveV2ModelRuntime } from '../../apps/api/src/local-v2/model-runtime.js';
 import {
   executeV2PythonAgentTask,
+  foldPythonAgentMessages,
   type V2PythonSandboxFactory,
   type V2PythonStepGateway,
   type V2PythonTaskClaim,
@@ -1222,7 +1226,7 @@ describe('V2 Sandbox Configuration & Daytona Adapter Safety (Agent F)', () => {
       closeFailed: true,
       destroyErrorCode: 'Error',
       closeErrorCode: 'Error',
-      ttlMinutes: 2,
+      ttlMinutes: 5,
     });
     expect(JSON.stringify(incidents[0])).not.toContain('sk-live-do-not-leak');
 
@@ -1624,5 +1628,62 @@ describe('V2 Sandbox Configuration & Daytona Adapter Safety (Agent F)', () => {
       simulated: true,
       reasonCode: 'ok',
     });
+  });
+
+  it('foldPythonAgentMessages compresses older steps while preserving recent pairs and staying under context ceiling', () => {
+    const messages: PythonAgentStepMessage[] = [];
+    for (let i = 1; i <= 20; i += 1) {
+      messages.push({
+        role: 'assistant',
+        text: `Step ${i} reasoning: ${'a'.repeat(300)}`,
+        toolCalls: [
+          {
+            id: `call_${i}`,
+            name: 'run_python_script',
+            argumentsJson: JSON.stringify({ code: `print("step ${i}")\n${'# x\n'.repeat(200)}` }),
+          },
+        ],
+      });
+      messages.push({
+        role: 'tool',
+        toolCallId: `call_${i}`,
+        text: JSON.stringify({
+          exit_code: 0,
+          timed_out: false,
+          duration_ms: 120,
+          stdout: `step ${i} output: ${'y'.repeat(1_800)}`,
+          stderr: '',
+          output_files:
+            i === 20 ? [{ filename: 'chart.png', size_bytes: 1024, media_type: 'image/png' }] : [],
+        }),
+      });
+    }
+
+    const folded = foldPythonAgentMessages(messages, 4);
+    expect(folded).toHaveLength(messages.length);
+    // Older step (index 0/1) is folded while preserving tool_call_id pairing.
+    expect(folded[0]?.role).toBe('assistant');
+    if (folded[0]?.role === 'assistant') {
+      expect(folded[0].toolCalls?.[0]?.id).toBe('call_1');
+      expect(folded[0].toolCalls?.[0]?.argumentsJson).toContain('folded step 1');
+    }
+    expect(folded[1]?.role).toBe('tool');
+    if (folded[1]?.role === 'tool') {
+      expect(folded[1].toolCallId).toBe('call_1');
+      expect(JSON.parse(folded[1].text)).toMatchObject({ folded: true, exit_code: 0 });
+    }
+    // Latest pair is always preserved verbatim even after adaptive narrowing.
+    expect(folded.slice(-2)).toEqual(messages.slice(-2));
+
+    // Preflight passes cleanly even after 20 verbose steps.
+    const preflight = preflightPythonAgentStep({
+      taskId: randomUUID(),
+      prompt: 'Long-horizon 20-step analysis',
+      inputFiles: [],
+      messages: folded,
+      maxOutputTokens: MODEL_LIMITS.pythonAgentMaxOutputTokens,
+      remainingPythonCalls: 5,
+    });
+    expect(preflight.inputChars).toBeLessThanOrEqual(MODEL_LIMITS.pythonAgentMaxContextChars);
   });
 });

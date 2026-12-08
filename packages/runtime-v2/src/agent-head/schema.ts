@@ -1044,6 +1044,7 @@ export function createBudgetModePartitionDoMigration(
 export const DEFAULT_V2_TASK_ARTIFACTS_R2_MIGRATION_VERSION = 10;
 export const DEFAULT_MESSAGE_WEB_EVIDENCE_MIGRATION_VERSION = 11;
 export const DEFAULT_LONG_HORIZON_ATTEMPTS_MIGRATION_VERSION = 12;
+export const DEFAULT_TASK_RUN_CHECKPOINTS_MIGRATION_VERSION = 13;
 
 export const V2_TASK_ARTIFACTS_R2_STATEMENTS = [
   `ALTER TABLE v2_task_artifacts ADD COLUMN r2_key TEXT;`,
@@ -1159,6 +1160,31 @@ export function createLongHorizonAttemptsMigration(
   };
 }
 
+export const V2_TASK_RUN_CHECKPOINTS_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS task_run_checkpoints (
+  task_id            TEXT    PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+  run_id             TEXT    NOT NULL,
+  step_no            INTEGER NOT NULL CHECK (step_no >= 0),
+  sandbox_id         TEXT,
+  python_execs_used  INTEGER NOT NULL DEFAULT 0 CHECK (python_execs_used >= 0),
+  llm_calls_used     INTEGER NOT NULL DEFAULT 0 CHECK (llm_calls_used >= 0),
+  staged_any_outputs INTEGER NOT NULL DEFAULT 0 CHECK (staged_any_outputs IN (0, 1)),
+  messages_json      TEXT    NOT NULL,
+  updated_at_ms      INTEGER NOT NULL
+) WITHOUT ROWID;`,
+] as const;
+
+export function createTaskRunCheckpointsMigration(
+  version = DEFAULT_TASK_RUN_CHECKPOINTS_MIGRATION_VERSION,
+): AgentHeadMigrationStep {
+  return {
+    version,
+    name: 'v2_task_run_checkpoints',
+    statements: V2_TASK_RUN_CHECKPOINTS_STATEMENTS,
+    checksum: computeMigrationChecksumSync(V2_TASK_RUN_CHECKPOINTS_STATEMENTS),
+  };
+}
+
 export function createDefaultAgentHeadMigrations(): readonly AgentHeadMigrationStep[] {
   return [
     createAgentHeadBusinessDoMigration(),
@@ -1183,5 +1209,6 @@ export function createDefaultAgentHeadMigrations(): readonly AgentHeadMigrationS
     createV2TaskArtifactsR2Migration(),
     createMessageWebEvidenceMigration(),
     createLongHorizonAttemptsMigration(),
+    createTaskRunCheckpointsMigration(),
   ];
 }

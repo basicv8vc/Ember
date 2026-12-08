@@ -601,6 +601,14 @@ export class AgentHeadCore
     return this.recoveryService.renewTaskLease(cmd);
   }
 
+  loadTaskCheckpoint(cmd: Parameters<AgentHeadRecoveryService['loadTaskCheckpoint']>[0]) {
+    return this.recoveryService.loadTaskCheckpoint(cmd);
+  }
+
+  saveTaskCheckpoint(cmd: Parameters<AgentHeadRecoveryService['saveTaskCheckpoint']>[0]) {
+    return this.recoveryService.saveTaskCheckpoint(cmd);
+  }
+
   // ---- Task Model Attempt Reservation & Settlement (V1 ceiling preservation) ----
 
   async reserveTaskModelAttempt(cmd: {

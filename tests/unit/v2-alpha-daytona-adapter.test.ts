@@ -1686,4 +1686,164 @@ describe('V2 Sandbox Configuration & Daytona Adapter Safety (Agent F)', () => {
     });
     expect(preflight.inputChars).toBeLessThanOrEqual(MODEL_LIMITS.pythonAgentMaxContextChars);
   });
+
+  it('persists step checkpoints with progress events, rejects stale step fencing, and resumes cleanly after worker crash', async () => {
+    const clock = { now: 1_750_000_100_000 };
+    const { core, storage } = createTestCore(clock);
+    const submitted = (await core.taskArtifacts({
+      kind: 'submit_python_task',
+      tenantId: TENANT_ID,
+      principalId: PRINCIPAL_ID,
+      agentId: AGENT_ID,
+      requestId: randomUUID(),
+      input: {
+        title: 'Resumable analysis',
+        prompt: 'Run step 1 then step 2',
+        attachment_ids: [],
+      },
+    })) as V2PythonTaskSubmitResultDto;
+    const taskId = submitted.task.task_id;
+
+    // Worker 1 claims epoch 1, completes step 1 (persisting checkpoint), then simulates a crash on step 2 LLM call.
+    const claim1 = await claimTask(core, taskId, 'worker-crash-1', 30_000, 0);
+    const rawCtx1 = JSON.parse(claim1.contextJson) as { readonly runId: string };
+    const fakeDaytona1 = createFakeDaytonaClient();
+    let w1Calls = 0;
+    const crashingGateway: V2PythonStepGateway = {
+      providerId: 'fake',
+      modelLabel: FAKE_MODEL_LABEL,
+      simulated: true,
+      stepPythonAgent: () => {
+        w1Calls += 1;
+        if (w1Calls === 1) {
+          return Promise.resolve({
+            output: {
+              kind: 'tool_call',
+              toolCallId: 'call_cp_1',
+              code: 'print("step 1 done")',
+              rawArgumentsJson: '{"code":"print(\\"step 1 done\\")"}',
+            },
+            usage: { inputTokens: 20, outputTokens: 10, costMicroUsd: 0, rateVersion: 'fake-v2' },
+            modelLabel: FAKE_MODEL_LABEL,
+            simulated: true,
+          });
+        }
+        // Simulate worker dying before completing step 2 without committing terminal failure.
+        return Promise.reject(new Error('simulated_worker_crash'));
+      },
+    };
+
+    const w1Outcome = await executeV2PythonAgentTask({
+      env: wrapCoreAsLocalEnv(core),
+      claim: claim1,
+      gateway: crashingGateway,
+      sandboxFactory: fakeDaytona1.makeFactory(),
+      now: () => clock.now,
+    });
+    expect(w1Outcome.status).toBe('failed');
+    expect(fakeDaytona1.liveCount()).toBe(0);
+
+    // Verify checkpoint step 1 and progress event were durably saved in AgentHeadDO.
+    const cpRow = storage.sql
+      .exec<{
+        readonly step_no: number;
+        readonly python_execs_used: number;
+        readonly llm_calls_used: number;
+        readonly messages_json: string;
+      }>(
+        `SELECT step_no, python_execs_used, llm_calls_used, messages_json FROM task_run_checkpoints WHERE task_id = ?`,
+        taskId,
+      )
+      .toArray();
+    expect(cpRow).toHaveLength(1);
+    expect(cpRow[0]).toMatchObject({ step_no: 1, python_execs_used: 1, llm_calls_used: 1 });
+
+    const progressEvents = storage.sql
+      .exec<{ readonly phase: string }>(
+        `SELECT phase FROM task_events WHERE task_id = ? AND phase = 'progress'`,
+        taskId,
+      )
+      .toArray();
+    expect(progressEvents.length).toBeGreaterThanOrEqual(1);
+
+    // Stale expectedStepNo (0 instead of 1) must be rejected.
+    const staleWrite = await core.saveTaskCheckpoint({
+      tenantId: TENANT_ID,
+      agentId: AGENT_ID,
+      taskId,
+      runId: rawCtx1.runId,
+      leaseEpoch: claim1.leaseEpoch,
+      workerId: 'worker-crash-1',
+      expectedStepNo: 0,
+      stepNo: 1,
+      sandboxId: null,
+      pythonExecsUsed: 1,
+      llmCallsUsed: 1,
+      stagedAnyOutputs: false,
+      messagesJson: '[]',
+    });
+    expect(staleWrite.accepted).toBe(false);
+
+    // Worker 1 never committed (crashed); expire its lease so Worker 2 claims epoch 2.
+    clock.now += 35_000;
+    core.convergeDueBusinessItemSync('task', taskId, clock.now);
+    const claim2 = await claimTask(core, taskId, 'worker-resume-2', 30_000, claim1.leaseEpoch + 1);
+    const fakeDaytona2 = createFakeDaytonaClient();
+    const observedHistoryLengths: number[] = [];
+    const resumingGateway: V2PythonStepGateway = {
+      providerId: 'fake',
+      modelLabel: FAKE_MODEL_LABEL,
+      simulated: true,
+      stepPythonAgent: (stepInput) => {
+        observedHistoryLengths.push(stepInput.messages.length);
+        return Promise.resolve({
+          output: {
+            kind: 'final',
+            summaryText: 'Resumed and completed from step 1 checkpoint.',
+            detailText: 'Step 1 was already completed; finished cleanly.',
+            truncated: false,
+            finishReason: 'stop',
+          },
+          usage: { inputTokens: 30, outputTokens: 15, costMicroUsd: 0, rateVersion: 'fake-v2' },
+          modelLabel: FAKE_MODEL_LABEL,
+          simulated: true,
+        });
+      },
+    };
+
+    const w2Outcome = await executeV2PythonAgentTask({
+      env: wrapCoreAsLocalEnv(core),
+      claim: claim2,
+      gateway: resumingGateway,
+      sandboxFactory: fakeDaytona2.makeFactory(),
+      now: () => clock.now,
+    });
+    expect(w2Outcome).toMatchObject({
+      status: 'completed',
+      summaryText: 'Resumed and completed from step 1 checkpoint.',
+      reasonCode: 'ok',
+    });
+    // Worker 2 received the 2 messages from Worker 1's step 1 checkpoint without re-running step 1!
+    expect(observedHistoryLengths).toEqual([2]);
+    expect(fakeDaytona2.liveCount()).toBe(0);
+
+    // Committing terminal result clears the checkpoint row atomically.
+    const committed = await core.commitDurableResult({
+      tenantId: TENANT_ID,
+      agentId: AGENT_ID,
+      entityType: 'task',
+      entityId: taskId,
+      leaseEpoch: claim2.leaseEpoch,
+      workerId: 'worker-resume-2',
+      outcome: w2Outcome,
+    });
+    expect(committed.accepted).toBe(true);
+    const remainingCp = storage.sql
+      .exec<{ readonly task_id: string }>(
+        `SELECT task_id FROM task_run_checkpoints WHERE task_id = ?`,
+        taskId,
+      )
+      .toArray();
+    expect(remainingCp).toHaveLength(0);
+  });
 });

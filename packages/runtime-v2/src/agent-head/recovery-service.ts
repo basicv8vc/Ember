@@ -1725,6 +1725,7 @@ export class AgentHeadRecoveryService implements AuthoritativeBusinessPort, Agen
         this.purgeUncommittedTaskOutputsSync(task.id, nowMs);
       }
 
+      const failureErrorCode = isCompleted ? undefined : mapTaskReasonToErrorCode(reasonCode);
       appendTaskEventSync(this.deps.storage.sql, {
         id: this.newId(),
         taskId: task.id,
@@ -1736,6 +1737,7 @@ export class AgentHeadRecoveryService implements AuthoritativeBusinessPort, Agen
           runId: run.id,
           attempt: run.attempt,
           toStatus: isCompleted ? 'completed' : 'failed',
+          ...(failureErrorCode === undefined ? {} : { errorCode: failureErrorCode }),
           simulated: parsedTask.simulated ?? true,
         },
       });
@@ -2053,6 +2055,56 @@ function formatProactiveOutcomeMessage(input: {
     formatted = body.length > 0 ? `**${input.title}**\n\n${body}` : `**${input.title}**`;
   }
   return formatted.length > maxTextBytes ? `${formatted.slice(0, maxTextBytes - 1)}…` : formatted;
+}
+
+function mapTaskReasonToErrorCode(reasonCode: string): string {
+  const base = reasonCode.split(':')[0]?.trim().toLowerCase() ?? '';
+  switch (base) {
+    case 'budget_exceeded':
+    case 'budget_halted':
+    case 'daily_budget_exceeded':
+    case 'global_budget_exceeded':
+    case 'turn_limit_exceeded':
+    case 'python_run_limit':
+    case 'run_llm_limit_reached':
+    case 'task_file_budget_exceeded':
+    case 'output_artifact_too_large':
+    case 'too_many_output_artifacts':
+      return 'BUDGET_EXCEEDED';
+    case 'deadline_exceeded':
+      return 'DEADLINE_EXCEEDED';
+    case 'execution_timeout':
+    case 'model_timeout':
+    case 'timeout':
+      return 'EXECUTION_TIMEOUT';
+    case 'cancelled':
+    case 'aborted':
+      return 'CANCELLED';
+    case 'lease_lost':
+    case 'lease_expired':
+    case 'fenced':
+    case 'stale_lease':
+      return 'STALE_LEASE';
+    case 'sandbox_policy_denied':
+    case 'sandbox_tenant_not_allowed':
+    case 'sandbox_disabled':
+    case 'model_unauthorized_tenant':
+    case 'recurring_real_model_unauthorized':
+    case 'symlink_output_forbidden':
+    case 'directory_output_forbidden':
+    case 'blocked_output_media_type':
+    case 'invalid_output_filename':
+    case 'policy_denied':
+      return 'POLICY_DENIED';
+    case 'model_input_refused':
+    case 'model_invalid_output':
+    case 'invalid_argument':
+      return 'INVALID_ARGUMENT';
+    case 'db_unavailable':
+      return 'DB_UNAVAILABLE';
+    default:
+      return 'SANDBOX_NOT_READY';
+  }
 }
 
 function describeProactiveFailureReason(reasonCode: string): string {

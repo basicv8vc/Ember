@@ -451,8 +451,8 @@ describe('V2-M1-A1 shared runtime contracts, validators & unified migrations', (
     expect(
       checkTaskModelLimits({
         taskKind: 'python.agent',
-        existingTaskAttempts: 4,
-        existingRunAttempts: 4,
+        existingTaskAttempts: 6,
+        existingRunAttempts: 6,
         existingTaskCostMicroUsd: 5_000,
         candidateReserveMicroUsd: 500,
       }),

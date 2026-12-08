@@ -2029,7 +2029,7 @@ export class AgentHeadRecoveryService implements AuthoritativeBusinessPort, Agen
     return row !== null;
   }
 
-  async loadTaskCheckpoint(cmd: {
+  loadTaskCheckpoint(cmd: {
     readonly tenantId: string;
     readonly agentId: string;
     readonly taskId: string;
@@ -2051,71 +2051,73 @@ export class AgentHeadRecoveryService implements AuthoritativeBusinessPort, Agen
       readonly updatedAtMs: number;
     } | null;
   }> {
-    return this.deps.storage.transactionSync(() => {
-      assertHeadScopeSync(this.deps.storage.sql, cmd.tenantId, cmd.agentId);
-      const nowMs = this.deps.nowMs();
-      const task = getTaskRowSync(this.deps.storage.sql, cmd.taskId);
-      const run = task === null ? null : getLatestRunForTaskSync(this.deps.storage.sql, task.id);
-      if (
-        task === null ||
-        run === null ||
-        run.id !== cmd.runId ||
-        !hasLiveTaskLease(task, run, nowMs, {
-          leaseEpoch: cmd.leaseEpoch,
-          workerId: cmd.workerId,
-          executorKind: 'queue_worker',
-        })
-      ) {
-        return {
-          ok: false,
-          cancelRequested: task?.cancel_requested_at_ms != null,
-          checkpoint: null,
-        };
-      }
-      if (!this.hasTaskRunCheckpointsTableSync()) {
-        return { ok: true, cancelRequested: false, checkpoint: null };
-      }
-      const row = sqlExecMaybe<{
-        readonly task_id: string;
-        readonly run_id: string;
-        readonly step_no: number;
-        readonly sandbox_id: string | null;
-        readonly python_execs_used: number;
-        readonly llm_calls_used: number;
-        readonly staged_any_outputs: number;
-        readonly messages_json: string;
-        readonly updated_at_ms: number;
-      }>(
-        this.deps.storage.sql,
-        `SELECT task_id, run_id, step_no, sandbox_id, python_execs_used, llm_calls_used,
+    return Promise.resolve(
+      this.deps.storage.transactionSync(() => {
+        assertHeadScopeSync(this.deps.storage.sql, cmd.tenantId, cmd.agentId);
+        const nowMs = this.deps.nowMs();
+        const task = getTaskRowSync(this.deps.storage.sql, cmd.taskId);
+        const run = task === null ? null : getLatestRunForTaskSync(this.deps.storage.sql, task.id);
+        if (
+          task === null ||
+          run === null ||
+          run.id !== cmd.runId ||
+          !hasLiveTaskLease(task, run, nowMs, {
+            leaseEpoch: cmd.leaseEpoch,
+            workerId: cmd.workerId,
+            executorKind: 'queue_worker',
+          })
+        ) {
+          return {
+            ok: false,
+            cancelRequested: task?.cancel_requested_at_ms != null,
+            checkpoint: null,
+          };
+        }
+        if (!this.hasTaskRunCheckpointsTableSync()) {
+          return { ok: true, cancelRequested: false, checkpoint: null };
+        }
+        const row = sqlExecMaybe<{
+          readonly task_id: string;
+          readonly run_id: string;
+          readonly step_no: number;
+          readonly sandbox_id: string | null;
+          readonly python_execs_used: number;
+          readonly llm_calls_used: number;
+          readonly staged_any_outputs: number;
+          readonly messages_json: string;
+          readonly updated_at_ms: number;
+        }>(
+          this.deps.storage.sql,
+          `SELECT task_id, run_id, step_no, sandbox_id, python_execs_used, llm_calls_used,
                 staged_any_outputs, messages_json, updated_at_ms
            FROM task_run_checkpoints
           WHERE task_id = ?
           LIMIT 1`,
-        task.id,
-      );
-      if (row === null) {
-        return { ok: true, cancelRequested: false, checkpoint: null };
-      }
-      return {
-        ok: true,
-        cancelRequested: false,
-        checkpoint: {
-          taskId: row.task_id,
-          runId: row.run_id,
-          stepNo: row.step_no,
-          sandboxId: row.sandbox_id,
-          pythonExecsUsed: row.python_execs_used,
-          llmCallsUsed: row.llm_calls_used,
-          stagedAnyOutputs: row.staged_any_outputs === 1,
-          messagesJson: row.messages_json,
-          updatedAtMs: row.updated_at_ms,
-        },
-      };
-    });
+          task.id,
+        );
+        if (row === null) {
+          return { ok: true, cancelRequested: false, checkpoint: null };
+        }
+        return {
+          ok: true,
+          cancelRequested: false,
+          checkpoint: {
+            taskId: row.task_id,
+            runId: row.run_id,
+            stepNo: row.step_no,
+            sandboxId: row.sandbox_id,
+            pythonExecsUsed: row.python_execs_used,
+            llmCallsUsed: row.llm_calls_used,
+            stagedAnyOutputs: row.staged_any_outputs === 1,
+            messagesJson: row.messages_json,
+            updatedAtMs: row.updated_at_ms,
+          },
+        };
+      }),
+    );
   }
 
-  async saveTaskCheckpoint(cmd: {
+  saveTaskCheckpoint(cmd: {
     readonly tenantId: string;
     readonly agentId: string;
     readonly taskId: string;
@@ -2136,53 +2138,54 @@ export class AgentHeadRecoveryService implements AuthoritativeBusinessPort, Agen
     readonly cancelRequested: boolean;
     readonly stepNo: number | null;
   }> {
-    return this.deps.storage.transactionSync(() => {
-      assertHeadScopeSync(this.deps.storage.sql, cmd.tenantId, cmd.agentId);
-      const nowMs = this.deps.nowMs();
-      const task = getTaskRowSync(this.deps.storage.sql, cmd.taskId);
-      const run = task === null ? null : getLatestRunForTaskSync(this.deps.storage.sql, task.id);
-      if (
-        task === null ||
-        run === null ||
-        run.id !== cmd.runId ||
-        !hasLiveTaskLease(task, run, nowMs, {
-          leaseEpoch: cmd.leaseEpoch,
-          workerId: cmd.workerId,
-          executorKind: 'queue_worker',
-        })
-      ) {
-        return {
-          accepted: false,
-          cancelRequested: task?.cancel_requested_at_ms != null,
-          stepNo: null,
-        };
-      }
-      if (
-        !Number.isSafeInteger(cmd.expectedStepNo) ||
-        cmd.expectedStepNo < 0 ||
-        cmd.stepNo !== cmd.expectedStepNo + 1 ||
-        cmd.messagesJson.length > 48_000
-      ) {
-        return { accepted: false, cancelRequested: false, stepNo: null };
-      }
-      if (!this.hasTaskRunCheckpointsTableSync()) {
-        return { accepted: true, cancelRequested: false, stepNo: cmd.stepNo };
-      }
+    return Promise.resolve(
+      this.deps.storage.transactionSync(() => {
+        assertHeadScopeSync(this.deps.storage.sql, cmd.tenantId, cmd.agentId);
+        const nowMs = this.deps.nowMs();
+        const task = getTaskRowSync(this.deps.storage.sql, cmd.taskId);
+        const run = task === null ? null : getLatestRunForTaskSync(this.deps.storage.sql, task.id);
+        if (
+          task === null ||
+          run === null ||
+          run.id !== cmd.runId ||
+          !hasLiveTaskLease(task, run, nowMs, {
+            leaseEpoch: cmd.leaseEpoch,
+            workerId: cmd.workerId,
+            executorKind: 'queue_worker',
+          })
+        ) {
+          return {
+            accepted: false,
+            cancelRequested: task?.cancel_requested_at_ms != null,
+            stepNo: null,
+          };
+        }
+        if (
+          !Number.isSafeInteger(cmd.expectedStepNo) ||
+          cmd.expectedStepNo < 0 ||
+          cmd.stepNo !== cmd.expectedStepNo + 1 ||
+          cmd.messagesJson.length > 48_000
+        ) {
+          return { accepted: false, cancelRequested: false, stepNo: null };
+        }
+        if (!this.hasTaskRunCheckpointsTableSync()) {
+          return { accepted: true, cancelRequested: false, stepNo: cmd.stepNo };
+        }
 
-      const existing = sqlExecMaybe<{ readonly step_no: number }>(
-        this.deps.storage.sql,
-        `SELECT step_no FROM task_run_checkpoints WHERE task_id = ? LIMIT 1`,
-        task.id,
-      );
-      if (existing !== null && existing.step_no !== cmd.expectedStepNo) {
-        return { accepted: false, cancelRequested: false, stepNo: existing.step_no };
-      }
-      if (existing === null && cmd.expectedStepNo !== 0) {
-        return { accepted: false, cancelRequested: false, stepNo: null };
-      }
+        const existing = sqlExecMaybe<{ readonly step_no: number }>(
+          this.deps.storage.sql,
+          `SELECT step_no FROM task_run_checkpoints WHERE task_id = ? LIMIT 1`,
+          task.id,
+        );
+        if (existing !== null && existing.step_no !== cmd.expectedStepNo) {
+          return { accepted: false, cancelRequested: false, stepNo: existing.step_no };
+        }
+        if (existing === null && cmd.expectedStepNo !== 0) {
+          return { accepted: false, cancelRequested: false, stepNo: null };
+        }
 
-      this.deps.storage.sql.exec(
-        `INSERT INTO task_run_checkpoints (
+        this.deps.storage.sql.exec(
+          `INSERT INTO task_run_checkpoints (
           task_id, run_id, step_no, sandbox_id, python_execs_used, llm_calls_used,
           staged_any_outputs, messages_json, updated_at_ms
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -2195,39 +2198,40 @@ export class AgentHeadRecoveryService implements AuthoritativeBusinessPort, Agen
           staged_any_outputs = excluded.staged_any_outputs,
           messages_json = excluded.messages_json,
           updated_at_ms = excluded.updated_at_ms`,
-        task.id,
-        run.id,
-        cmd.stepNo,
-        cmd.sandboxId,
-        Math.max(0, Math.trunc(cmd.pythonExecsUsed)),
-        Math.max(0, Math.trunc(cmd.llmCallsUsed)),
-        cmd.stagedAnyOutputs ? 1 : 0,
-        cmd.messagesJson,
-        nowMs,
-      );
-      this.deps.storage.sql.exec(
-        `UPDATE runs SET checkpoint_ref = ?, updated_at_ms = ? WHERE id = ?`,
-        `step:${cmd.stepNo}`,
-        nowMs,
-        run.id,
-      );
-      if (cmd.emitProgress !== false) {
-        appendTaskEventSync(this.deps.storage.sql, {
-          id: this.newId(),
-          taskId: task.id,
-          phase: 'progress',
-          traceId: this.newId(),
+          task.id,
+          run.id,
+          cmd.stepNo,
+          cmd.sandboxId,
+          Math.max(0, Math.trunc(cmd.pythonExecsUsed)),
+          Math.max(0, Math.trunc(cmd.llmCallsUsed)),
+          cmd.stagedAnyOutputs ? 1 : 0,
+          cmd.messagesJson,
           nowMs,
-          payload: {
-            taskKind: task.kind,
-            runId: run.id,
-            attempt: run.attempt,
-            simulated: cmd.simulated ?? false,
-          },
-        });
-      }
-      return { accepted: true, cancelRequested: false, stepNo: cmd.stepNo };
-    });
+        );
+        this.deps.storage.sql.exec(
+          `UPDATE runs SET checkpoint_ref = ?, updated_at_ms = ? WHERE id = ?`,
+          `step:${cmd.stepNo}`,
+          nowMs,
+          run.id,
+        );
+        if (cmd.emitProgress !== false) {
+          appendTaskEventSync(this.deps.storage.sql, {
+            id: this.newId(),
+            taskId: task.id,
+            phase: 'progress',
+            traceId: this.newId(),
+            nowMs,
+            payload: {
+              taskKind: task.kind,
+              runId: run.id,
+              attempt: run.attempt,
+              simulated: cmd.simulated ?? false,
+            },
+          });
+        }
+        return { accepted: true, cancelRequested: false, stepNo: cmd.stepNo };
+      }),
+    );
   }
 }
 

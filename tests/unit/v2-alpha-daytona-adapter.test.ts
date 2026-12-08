@@ -1713,10 +1713,10 @@ describe('V2 Sandbox Configuration & Daytona Adapter Safety (Agent F)', () => {
       providerId: 'fake',
       modelLabel: FAKE_MODEL_LABEL,
       simulated: true,
-      stepPythonAgent: async () => {
+      stepPythonAgent: () => {
         w1Calls += 1;
         if (w1Calls === 1) {
-          return {
+          return Promise.resolve({
             output: {
               kind: 'tool_call',
               toolCallId: 'call_cp_1',
@@ -1726,10 +1726,10 @@ describe('V2 Sandbox Configuration & Daytona Adapter Safety (Agent F)', () => {
             usage: { inputTokens: 20, outputTokens: 10, costMicroUsd: 0, rateVersion: 'fake-v2' },
             modelLabel: FAKE_MODEL_LABEL,
             simulated: true,
-          };
+          });
         }
         // Simulate worker dying before completing step 2 without committing terminal failure.
-        throw new Error('simulated_worker_crash');
+        return Promise.reject(new Error('simulated_worker_crash'));
       },
     };
 
@@ -1794,9 +1794,9 @@ describe('V2 Sandbox Configuration & Daytona Adapter Safety (Agent F)', () => {
       providerId: 'fake',
       modelLabel: FAKE_MODEL_LABEL,
       simulated: true,
-      stepPythonAgent: async (stepInput) => {
+      stepPythonAgent: (stepInput) => {
         observedHistoryLengths.push(stepInput.messages.length);
-        return {
+        return Promise.resolve({
           output: {
             kind: 'final',
             summaryText: 'Resumed and completed from step 1 checkpoint.',
@@ -1807,7 +1807,7 @@ describe('V2 Sandbox Configuration & Daytona Adapter Safety (Agent F)', () => {
           usage: { inputTokens: 30, outputTokens: 15, costMicroUsd: 0, rateVersion: 'fake-v2' },
           modelLabel: FAKE_MODEL_LABEL,
           simulated: true,
-        };
+        });
       },
     };
 

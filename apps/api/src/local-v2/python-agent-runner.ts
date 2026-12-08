@@ -724,6 +724,38 @@ export async function executeV2PythonAgentTask(
     let runLlmUsed = 0;
     let runPythonExecsUsed = 0;
     let stagedAnyOutputs = false;
+    let currentStepNo = 0;
+
+    if (typeof head.loadTaskCheckpoint === 'function') {
+      const loadedCp = await head.loadTaskCheckpoint({
+        tenantId: claim.tenantId,
+        agentId: claim.agentId,
+        taskId: claim.targetId,
+        runId,
+        leaseEpoch: claim.leaseEpoch,
+        workerId: claim.workerId,
+      });
+      if (!loadedCp.ok) {
+        return {
+          status: 'failed',
+          reasonCode: loadedCp.cancelRequested ? 'cancelled' : 'lease_lost',
+        };
+      }
+      if (loadedCp.checkpoint !== null) {
+        try {
+          const parsedMessages = JSON.parse(loadedCp.checkpoint.messagesJson) as unknown;
+          if (Array.isArray(parsedMessages)) {
+            messages.push(...(parsedMessages as PythonAgentStepMessage[]));
+          }
+        } catch {
+          // Ignore malformed checkpoint history and fall back to fresh messages.
+        }
+        runLlmUsed = loadedCp.checkpoint.llmCallsUsed;
+        runPythonExecsUsed = loadedCp.checkpoint.pythonExecsUsed;
+        stagedAnyOutputs = loadedCp.checkpoint.stagedAnyOutputs;
+        currentStepNo = loadedCp.checkpoint.stepNo;
+      }
+    }
 
     const ensureSandbox = async (): Promise<
       | { readonly kind: 'ready'; readonly provider: V2PythonSandboxPort; readonly id: Id }
@@ -1110,6 +1142,34 @@ export async function executeV2PythonAgentTask(
         toolCallId: stepOutput.toolCallId,
         text: toolResultJson,
       });
+
+      if (typeof head.saveTaskCheckpoint === 'function') {
+        const foldedForCheckpoint = foldPythonAgentMessages(messages);
+        const savedCp = await head.saveTaskCheckpoint({
+          tenantId: claim.tenantId,
+          agentId: claim.agentId,
+          taskId: claim.targetId,
+          runId,
+          leaseEpoch: claim.leaseEpoch,
+          workerId: claim.workerId,
+          expectedStepNo: currentStepNo,
+          stepNo: currentStepNo + 1,
+          sandboxId,
+          pythonExecsUsed: runPythonExecsUsed,
+          llmCallsUsed: runLlmUsed,
+          stagedAnyOutputs,
+          messagesJson: JSON.stringify(foldedForCheckpoint),
+          simulated: isSimulatedRun,
+          emitProgress: true,
+        });
+        if (!savedCp.accepted) {
+          return {
+            status: 'failed',
+            reasonCode: savedCp.cancelRequested ? 'cancelled' : 'lease_lost',
+          };
+        }
+        currentStepNo += 1;
+      }
     }
 
     return {

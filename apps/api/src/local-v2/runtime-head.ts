@@ -234,6 +234,14 @@ export class AgentHeadDO
     return this.#load().core.renewTaskLease(req);
   }
 
+  loadTaskCheckpoint(req: Parameters<AgentHeadCore['loadTaskCheckpoint']>[0]) {
+    return this.#load().core.loadTaskCheckpoint(req);
+  }
+
+  saveTaskCheckpoint(req: Parameters<AgentHeadCore['saveTaskCheckpoint']>[0]) {
+    return this.#load().core.saveTaskCheckpoint(req);
+  }
+
   claimDurableWork(req: Parameters<AgentHeadCore['claimDurableWork']>[0]) {
     return this.#load().core.claimDurableWork(req);
   }

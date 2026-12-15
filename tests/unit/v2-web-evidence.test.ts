@@ -746,7 +746,8 @@ describe('V2 Web Evidence Contract, Collector, DO Storage & Routes', () => {
       db.exec(`INSERT INTO conversation_messages (id, conversation_id, sequence, kind, text, client_submission_id, created_at_ms)
         VALUES ('m1', 'c1', 1, 'user', 'existing prompt', 'sub-1', 1000)`);
 
-      const upgraded = applyAgentHeadMigrations(storage, allSteps, 2_000);
+      const v1To11 = allSteps.filter((m) => m.version <= 11);
+      const upgraded = applyAgentHeadMigrations(storage, v1To11, 2_000);
       expect(upgraded.appliedVersions).toEqual([11]);
       expect(upgraded.alreadyAppliedVersions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
       expect(db.prepare("SELECT text FROM conversation_messages WHERE id = 'm1'").get()).toEqual({

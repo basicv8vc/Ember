@@ -470,13 +470,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "What should Ember take care of?"
+            "value": "What should Kairo take care of?"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "你希望 Ember 处理什么？"
+            "value": "你希望 Kairo 处理什么？"
           }
         }
       }
@@ -678,13 +678,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ember"
+            "value": "Kairo"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ember"
+            "value": "Kairo"
           }
         }
       }
@@ -694,13 +694,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hand work to Ember. See what happens next."
+            "value": "Hand work to Kairo. See what happens next."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "把事情交给 Ember，也能知道它进行到哪儿了。"
+            "value": "把事情交给 Kairo，也能知道它进行到哪儿了。"
           }
         }
       }
@@ -710,7 +710,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Give Ember one concrete task. Follow its reported progress and review the outcome when it is available."
+            "value": "Give Kairo one concrete task. Follow its reported progress and review the outcome when it is available."
           }
         },
         "zh-Hans": {
@@ -838,13 +838,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "When cloud tasks are available, task text would be processed by Ember’s cloud service. Storage, model-training, and deletion terms are not yet confirmed. This mock screen sends no text and does not request consent."
+            "value": "When cloud tasks are available, task text would be processed by Kairo’s cloud service. Storage, model-training, and deletion terms are not yet confirmed. This mock screen sends no text and does not request consent."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "云端任务开放后，任务文本会由 Ember 云端处理。存储、模型训练用途和删除规则尚未确认。此模拟页面不会发送文本，也不会请求授权。"
+            "value": "云端任务开放后，任务文本会由 Kairo 云端处理。存储、模型训练用途和删除规则尚未确认。此模拟页面不会发送文本，也不会请求授权。"
           }
         }
       }
@@ -919,8 +919,8 @@
     },
     "tasks.detail.not_found_message": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "This task is not available on Ember Cloud." } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "此任务在 Ember Cloud 上不可用。" } }
+        "en": { "stringUnit": { "state": "translated", "value": "This task is not available on Kairo Cloud." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "此任务在 Kairo Cloud 上不可用。" } }
       }
     },
     "tasks.detail.waiting_approval_title": {
@@ -991,8 +991,8 @@
     },
     "browser.blocked_link.message": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "For your safety, Ember blocked this link because it uses an unsupported protocol or embedded credentials." } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "为了你的安全，Ember 已拦截该链接（使用了不受支持的协议或内嵌账号密码）。" } }
+        "en": { "stringUnit": { "state": "translated", "value": "For your safety, Kairo blocked this link because it uses an unsupported protocol or embedded credentials." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "为了你的安全，Kairo 已拦截该链接（使用了不受支持的协议或内嵌账号密码）。" } }
       }
     },
     "browser.blocked_link.ok": {

@@ -27,7 +27,7 @@ struct LiveAuthEntryView: View {
             .frame(maxWidth: .infinity)
             .accessibilityIdentifier("live-auth-sign-in")
             .accessibilityLabel("Sign in with Apple")
-            .accessibilityHint("Creates a secure Ember session on this device.")
+            .accessibilityHint("Creates a secure Kairo session on this device.")
 
             if model.isBusy {
                 HStack(spacing: 8) {
@@ -98,7 +98,7 @@ struct LiveAuthEntryView: View {
                 .font(.title3.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
 
-            Text("A secure Ember session is required before Live conversation can be enabled.")
+            Text("A secure Kairo session is required before Live conversation can be enabled.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

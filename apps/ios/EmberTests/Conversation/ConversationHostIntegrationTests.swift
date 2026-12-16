@@ -168,7 +168,7 @@ final class ConversationHostIntegrationTests: XCTestCase {
         guard case .activity(let stoppedActivity) = snapshot.messages[10].kind else {
             return XCTFail("Stopping the mock reply should record a Conversation activity row.")
         }
-        XCTAssertTrue(stoppedActivity.text.contains("No Ember task was cancelled"))
+        XCTAssertTrue(stoppedActivity.text.contains("No Kairo task was cancelled"))
     }
 
     func testTaskReferencesResolveFromTheInjectedTaskSessionRecords() throws {

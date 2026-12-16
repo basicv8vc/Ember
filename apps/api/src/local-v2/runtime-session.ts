@@ -215,7 +215,7 @@ export function createLocalSessions(env: LocalRuntimeEnv): B1SessionRuntime {
         if (conversation === null) return null;
         return {
           consumer_id: identity.consumerId,
-          agent: { agent_id: identity.agentId, display_name: 'Ember' },
+          agent: { agent_id: identity.agentId, display_name: 'Kairo' },
           conversation,
         };
       },

@@ -58,7 +58,7 @@ struct ConversationEmptyStateConfiguration: Equatable, Sendable {
 
 /// Display-only state for the conversation surface. The caller owns message truth and ordering.
 struct ConversationScreenState {
-    var partnerName: String = "Ember"
+    var partnerName: String = "Kairo"
     var headerSubtitle: String? = nil
     var headerSubtitleAccessibilityIdentifier: String? = nil
     var environmentPill: ConversationEnvironmentPill? = nil

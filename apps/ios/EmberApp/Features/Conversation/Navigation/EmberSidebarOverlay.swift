@@ -544,7 +544,7 @@ struct EmberSidebarOverlay: View {
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Ember")
+                    Text("Kairo")
                         .font(.headline)
                         .foregroundStyle(.primary)
                     Text(String(localized: "sidebar.subtitle", table: "Conversation"))

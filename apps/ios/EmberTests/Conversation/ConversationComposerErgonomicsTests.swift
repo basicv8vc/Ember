@@ -54,7 +54,7 @@ final class ConversationComposerErgonomicsTests: XCTestCase {
         let snapshot = try await repository.fetchConversation(id: ConversationFixtures.mainConversationID)
         let stopActivities = snapshot.messages.filter {
             if case .activity(let activity) = $0.kind {
-                return activity.text.contains("No Ember task was cancelled")
+                return activity.text.contains("No Kairo task was cancelled")
             }
             return false
         }

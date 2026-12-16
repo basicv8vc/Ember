@@ -5,7 +5,7 @@ import Observation
 @MainActor
 @Observable
 final class FishAudioVoicePreviewPlayer: NSObject, AVAudioPlayerDelegate {
-    private static let previewGreeting = "你好，我是 Ember，很高兴见到你。"
+    private static let previewGreeting = "你好，我是 Kairo，很高兴见到你。"
 
     private(set) var activeVoiceKey: String?
     private(set) var isLoading = false

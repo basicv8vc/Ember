@@ -196,7 +196,7 @@ export function buildProactiveBriefPrompt(
     .filter((m) => m.text.length > 0)
     .slice(-MAX_BRIEF_RECENT_MESSAGES);
   if (recent.length > 0) {
-    const lines = recent.map((m) => `- ${m.kind === 'user' ? 'User' : 'Ember'}: ${m.text}`);
+    const lines = recent.map((m) => `- ${m.kind === 'user' ? 'User' : 'Kairo'}: ${m.text}`);
     sections.push(`Recent conversation:\n${lines.join('\n')}`);
   }
 

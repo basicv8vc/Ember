@@ -48,7 +48,7 @@ final class LiveAuthEntryModel {
     var statusMessage: String {
         switch phase {
         case .idle:
-            "Sign in with Apple to create a secure Ember session on this device."
+            "Sign in with Apple to create a secure Kairo session on this device."
         case .authorizing:
             "Signing in with Apple…"
         case .cancelled:

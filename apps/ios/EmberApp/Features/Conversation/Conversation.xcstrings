@@ -6,13 +6,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Message Ember"
+            "value": "Message Kairo"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "发送消息给 Ember"
+            "value": "发送消息给 Kairo"
           }
         }
       }
@@ -38,13 +38,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sent messages are saved in your Ember Cloud conversation."
+            "value": "Sent messages are saved in your Kairo Cloud conversation."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已发送的消息会保存在 Ember 云端对话中。"
+            "value": "已发送的消息会保存在 Kairo 云端对话中。"
           }
         }
       }
@@ -54,13 +54,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Message Ember…"
+            "value": "Message Kairo…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "给 Ember 发消息…"
+            "value": "给 Kairo 发消息…"
           }
         }
       }
@@ -86,13 +86,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Send this message to Ember."
+            "value": "Send this message to Kairo."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "将这条消息发送给 Ember。"
+            "value": "将这条消息发送给 Kairo。"
           }
         }
       }
@@ -166,13 +166,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sign out of Ember Cloud?"
+            "value": "Sign out of Kairo Cloud?"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "要退出 Ember 云端登录吗？"
+            "value": "要退出 Kairo 云端登录吗？"
           }
         }
       }
@@ -182,13 +182,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your conversation will stay in Ember Cloud. This device's session will be cleared."
+            "value": "Your conversation will stay in Kairo Cloud. This device's session will be cleared."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "对话会保留在 Ember 云端，此设备上的登录会话将被清除。"
+            "value": "对话会保留在 Kairo 云端，此设备上的登录会话将被清除。"
           }
         }
       }
@@ -390,13 +390,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ember · MOCK"
+            "value": "Kairo · MOCK"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ember · 模拟回复"
+            "value": "Kairo · 模拟回复"
           }
         }
       }
@@ -406,13 +406,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ember"
+            "value": "Kairo"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ember"
+            "value": "Kairo"
           }
         }
       }
@@ -582,13 +582,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ember is replying…"
+            "value": "Kairo is replying…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ember 正在回复…"
+            "value": "Kairo 正在回复…"
           }
         }
       }
@@ -646,13 +646,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Only this local MOCK reply stopped. No Ember task was cancelled."
+            "value": "Only this local MOCK reply stopped. No Kairo task was cancelled."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "仅停止了这条本地模拟回复，没有取消任何 Ember 任务。"
+            "value": "仅停止了这条本地模拟回复，没有取消任何 Kairo 任务。"
           }
         }
       }
@@ -790,13 +790,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Message accepted — Ember is still working on your reply."
+            "value": "Message accepted — Kairo is still working on your reply."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "消息已接收，Ember 仍在准备回复。"
+            "value": "消息已接收，Kairo 仍在准备回复。"
           }
         }
       }
@@ -1054,13 +1054,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Could not load tasks from Ember Cloud. Pull to try again."
+            "value": "Could not load tasks from Kairo Cloud. Pull to try again."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法从 Ember Cloud 加载任务列表，请下拉重试。"
+            "value": "无法从 Kairo Cloud 加载任务列表，请下拉重试。"
           }
         }
       }
@@ -1070,13 +1070,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Could not load task details from Ember Cloud."
+            "value": "Could not load task details from Kairo Cloud."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法从 Ember Cloud 加载任务详情。"
+            "value": "无法从 Kairo Cloud 加载任务详情。"
           }
         }
       }
@@ -1086,13 +1086,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Could not load task result from Ember Cloud."
+            "value": "Could not load task result from Kairo Cloud."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法从 Ember Cloud 加载任务结果。"
+            "value": "无法从 Kairo Cloud 加载任务结果。"
           }
         }
       }
@@ -1118,13 +1118,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Task cancellation is not yet enabled on Ember Cloud."
+            "value": "Task cancellation is not yet enabled on Kairo Cloud."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ember Cloud 暂未开放任务取消接口。"
+            "value": "Kairo Cloud 暂未开放任务取消接口。"
           }
         }
       }
@@ -1166,7 +1166,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "More earlier tasks are stored in Ember Cloud."
+            "value": "More earlier tasks are stored in Kairo Cloud."
           }
         },
         "zh-Hans": {
@@ -1582,13 +1582,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Could not upload the file to Ember Cloud."
+            "value": "Could not upload the file to Kairo Cloud."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "文件上传至 Ember 云端失败。"
+            "value": "文件上传至 Kairo 云端失败。"
           }
         }
       }
@@ -2062,7 +2062,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Recurring morning briefs and one-time follow-ups run in Ember Cloud even when the app is closed."
+            "value": "Recurring morning briefs and one-time follow-ups run in Kairo Cloud even when the app is closed."
           }
         },
         "zh-Hans": {
@@ -2078,13 +2078,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Preview proactive schedules in local demo mode. Nothing here runs in Ember Cloud."
+            "value": "Preview proactive schedules in local demo mode. Nothing here runs in Kairo Cloud."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "仅在当前本地演示模式预览定时任务，不会在 Ember 云端实际执行。"
+            "value": "仅在当前本地演示模式预览定时任务，不会在 Kairo 云端实际执行。"
           }
         }
       }
@@ -2094,13 +2094,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Proactive schedules require a V2 Ember Cloud environment."
+            "value": "Proactive schedules require a V2 Kairo Cloud environment."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "主动定时任务需要连接到 V2 Ember 云端环境。"
+            "value": "主动定时任务需要连接到 V2 Kairo 云端环境。"
           }
         }
       }
@@ -2462,13 +2462,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "What should Ember prepare or follow up on?"
+            "value": "What should Kairo prepare or follow up on?"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "希望 Ember 准备什么内容或跟进什么事项？"
+            "value": "希望 Kairo 准备什么内容或跟进什么事项？"
           }
         }
       }
@@ -2686,13 +2686,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ember will stop future runs and cancel any pending occurrence."
+            "value": "Kairo will stop future runs and cancel any pending occurrence."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "取消后，Ember 将停止后续执行并取消待处理的触发。"
+            "value": "取消后，Kairo 将停止后续执行并取消待处理的触发。"
           }
         }
       }
@@ -2718,13 +2718,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Create a daily morning brief or one-time follow-up so Ember can act on time."
+            "value": "Create a daily morning brief or one-time follow-up so Kairo can act on time."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "创建每日晨间简报或一次性跟进提醒，让 Ember 按时为你推进。"
+            "value": "创建每日晨间简报或一次性跟进提醒，让 Kairo 按时为你推进。"
           }
         }
       }
@@ -2750,13 +2750,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connect to a V2 Ember Cloud environment to create and manage proactive schedules."
+            "value": "Connect to a V2 Kairo Cloud environment to create and manage proactive schedules."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "连接到 V2 Ember 云端环境后即可创建和管理定时任务。"
+            "value": "连接到 V2 Kairo 云端环境后即可创建和管理定时任务。"
           }
         }
       }
@@ -3054,7 +3054,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Queued in Ember Cloud…"
+            "value": "Queued in Kairo Cloud…"
           }
         },
         "zh-Hans": {
@@ -3070,7 +3070,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Running in Ember Cloud…"
+            "value": "Running in Kairo Cloud…"
           }
         },
         "zh-Hans": {
@@ -3214,7 +3214,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Explicit preferences and facts Ember uses in future conversations. Past chat history stays unchanged."
+            "value": "Explicit preferences and facts Kairo uses in future conversations. Past chat history stays unchanged."
           }
         },
         "zh-Hans": {
@@ -3246,13 +3246,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Personal memory requires a V2 Ember Cloud environment."
+            "value": "Personal memory requires a V2 Kairo Cloud environment."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "个人记忆功能需要连接到 V2 Ember 云端环境。"
+            "value": "个人记忆功能需要连接到 V2 Kairo 云端环境。"
           }
         }
       }
@@ -3294,13 +3294,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ember will use this in future conversations. You can edit or delete it anytime."
+            "value": "Kairo will use this in future conversations. You can edit or delete it anytime."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ember 会在后续对话中使用这条信息，你可以随时编辑或删除。"
+            "value": "Kairo 会在后续对话中使用这条信息，你可以随时编辑或删除。"
           }
         }
       }
@@ -3438,13 +3438,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Save a preference or fact so Ember can carry it across future conversations."
+            "value": "Save a preference or fact so Kairo can carry it across future conversations."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "添加一条偏好或事实，Ember 会在后续对话中参考它。"
+            "value": "添加一条偏好或事实，Kairo 会在后续对话中参考它。"
           }
         }
       }
@@ -3470,13 +3470,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connect to a V2 Ember Cloud environment to inspect and manage personal memory."
+            "value": "Connect to a V2 Kairo Cloud environment to inspect and manage personal memory."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "连接到 V2 Ember 云端环境后即可查看和管理个人记忆。"
+            "value": "连接到 V2 Kairo 云端环境后即可查看和管理个人记忆。"
           }
         }
       }
@@ -3582,13 +3582,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ember will no longer use this item in future conversations. Past chat messages stay unchanged."
+            "value": "Kairo will no longer use this item in future conversations. Past chat messages stay unchanged."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "删除后，Ember 将不再在后续对话中使用这条内容，历史聊天记录保持不变。"
+            "value": "删除后，Kairo 将不再在后续对话中使用这条内容，历史聊天记录保持不变。"
           }
         }
       }
@@ -3774,13 +3774,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Describe the analysis or output file you want Ember to produce…"
+            "value": "Describe the analysis or output file you want Kairo to produce…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "描述你希望 Ember 完成的数据分析或要生成的文件…"
+            "value": "描述你希望 Kairo 完成的数据分析或要生成的文件…"
           }
         }
       }
@@ -3918,13 +3918,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connect to a V2 Ember Cloud environment to submit bounded Python analysis tasks."
+            "value": "Connect to a V2 Kairo Cloud environment to submit bounded Python analysis tasks."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "连接到 V2 Ember 云端环境后即可提交受限 Python 分析任务。"
+            "value": "连接到 V2 Kairo 云端环境后即可提交受限 Python 分析任务。"
           }
         }
       }
@@ -4078,13 +4078,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "When enabled, this iPhone claims supported text tasks while Ember is open in the foreground. Execution pauses automatically in the background."
+            "value": "When enabled, this iPhone claims supported text tasks while Kairo is open in the foreground. Execution pauses automatically in the background."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "开启后，当 Ember 在前台打开时，这台 iPhone 会领取并执行受支持的文本任务；切到后台时会自动暂停。"
+            "value": "开启后，当 Kairo 在前台打开时，这台 iPhone 会领取并执行受支持的文本任务；切到后台时会自动暂停。"
           }
         }
       }
@@ -4302,13 +4302,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your message was received, but Ember couldn't finish a reply. You can try sending again."
+            "value": "Your message was received, but Kairo couldn't finish a reply. You can try sending again."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "消息已收到，但 Ember 未能完成这次回复。你可以再试一次。"
+            "value": "消息已收到，但 Kairo 未能完成这次回复。你可以再试一次。"
           }
         }
       }
@@ -4382,13 +4382,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This Apple account isn't authorized for this Ember environment."
+            "value": "This Apple account isn't authorized for this Kairo environment."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "当前 Apple 账号暂无此 Ember 环境的访问权限。"
+            "value": "当前 Apple 账号暂无此 Kairo 环境的访问权限。"
           }
         }
       }
@@ -4510,13 +4510,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ember Cloud is temporarily unavailable. Tap Try again to resend, or close to restore your message as a draft."
+            "value": "Kairo Cloud is temporarily unavailable. Tap Try again to resend, or close to restore your message as a draft."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ember 服务暂时不可用。点击“重试”可重新发送，或关闭将消息恢复为草稿。"
+            "value": "Kairo 服务暂时不可用。点击“重试”可重新发送，或关闭将消息恢复为草稿。"
           }
         }
       }
@@ -4590,7 +4590,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Live updates paused. Your message was saved — checking for Ember's reply."
+            "value": "Live updates paused. Your message was saved — checking for Kairo's reply."
           }
         },
         "zh-Hans": {
@@ -4622,13 +4622,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Temporary connection issue — Ember may still be working on your reply."
+            "value": "Temporary connection issue — Kairo may still be working on your reply."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "连接暂时中断，Ember 可能仍在继续处理你的回复。"
+            "value": "连接暂时中断，Kairo 可能仍在继续处理你的回复。"
           }
         }
       }
@@ -4670,13 +4670,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Temporary connection issue. Could not connect to Ember — tap Try again when you're online."
+            "value": "Temporary connection issue. Could not connect to Kairo — tap Try again when you're online."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "连接暂时中断，暂时无法连接到 Ember。请在恢复网络后点击“重试”。"
+            "value": "连接暂时中断，暂时无法连接到 Kairo。请在恢复网络后点击“重试”。"
           }
         }
       }
@@ -4718,7 +4718,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cancellation requested — checking whether Ember has stopped."
+            "value": "Cancellation requested — checking whether Kairo has stopped."
           }
         },
         "zh-Hans": {
@@ -4782,7 +4782,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ember could not reach the server. Your session was kept on this device; try again when you are online."
+            "value": "Kairo could not reach the server. Your session was kept on this device; try again when you are online."
           }
         },
         "zh-Hans": {
@@ -4798,13 +4798,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ember is temporarily unavailable. Try again shortly."
+            "value": "Kairo is temporarily unavailable. Try again shortly."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ember 服务暂时不可用，请稍后重试。"
+            "value": "Kairo 服务暂时不可用，请稍后重试。"
           }
         }
       }
@@ -4846,13 +4846,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This Apple account is not authorized for this Ember environment."
+            "value": "This Apple account is not authorized for this Kairo environment."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "当前 Apple 账号暂无此 Ember 环境的访问权限。"
+            "value": "当前 Apple 账号暂无此 Kairo 环境的访问权限。"
           }
         }
       }
@@ -4878,7 +4878,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ember could not prepare a secure session on this device. Try again."
+            "value": "Kairo could not prepare a secure session on this device. Try again."
           }
         },
         "zh-Hans": {
@@ -4926,13 +4926,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This build is not configured for a secure Ember endpoint."
+            "value": "This build is not configured for a secure Kairo endpoint."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "当前版本未配置安全的 Ember 服务地址。"
+            "value": "当前版本未配置安全的 Kairo 服务地址。"
           }
         }
       }
@@ -5396,7 +5396,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "随时提问、整理笔记、发送文件，或保存希望 Ember 记住的偏好。"
+            "value": "随时提问、整理笔记、发送文件，或保存希望 Kairo 记住的偏好。"
           }
         }
       }

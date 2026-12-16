@@ -8,7 +8,7 @@ struct FoundationLaunchView: View {
                 .foregroundStyle(.tint)
                 .accessibilityHidden(true)
 
-            Text("Ember")
+            Text("Kairo")
                 .font(.largeTitle.weight(.semibold))
 
             Text("Native iOS foundation")

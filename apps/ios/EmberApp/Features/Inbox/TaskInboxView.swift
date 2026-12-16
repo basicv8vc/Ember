@@ -228,7 +228,7 @@ private struct SessionTaskInboxContent: View {
         .fullScreenCover(isPresented: $isCompanionSettingsPresented) {
             EmberCompanionSettingsSheet(
                 store: companionStore,
-                fallbackName: "Ember"
+                fallbackName: "Kairo"
             )
         }
         .sheet(isPresented: $isShowingSchedulesSheet) {
@@ -380,7 +380,7 @@ private struct SessionTaskInboxContent: View {
                     )
                     .zIndex(1)
 
-                    Text(companionStore.displayName(fallback: "Ember"))
+                    Text(companionStore.displayName(fallback: "Kairo"))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .padding(.horizontal, 14)

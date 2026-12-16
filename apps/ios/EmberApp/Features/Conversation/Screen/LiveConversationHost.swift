@@ -1464,7 +1464,7 @@ final class LiveConversationHostModel {
             nil
         }
         return ConversationScreenState(
-            partnerName: profile?.agent.displayName ?? "Ember Cloud",
+            partnerName: profile?.agent.displayName ?? "Kairo Cloud",
             headerSubtitle: headerStatusForSubtitle,
             headerSubtitleAccessibilityIdentifier: headerStatusForSubtitle != nil ? "live-conversation-status" : nil,
             environmentPill: environmentPill,
@@ -2527,7 +2527,7 @@ struct LiveConversationHost: View {
                 .padding(.vertical, 4)
                 .background(EmberDesignTokens.cardBackground, in: Capsule())
                 .accessibilityIdentifier("live-sign-in-environment-badge")
-            Text("Ember Cloud").font(.title2.bold())
+            Text("Kairo Cloud").font(.title2.bold())
             Text("conversation.live.sign_in_subtitle", tableName: "Conversation")
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

@@ -157,7 +157,7 @@ export const SAVE_PERSONAL_MEMORY_TOOL = Object.freeze({
   function: Object.freeze({
     name: SAVE_PERSONAL_MEMORY_TOOL_NAME,
     description:
-      'Save a user-requested personal preference or fact to account memory. Call ONLY when the latest actual user message explicitly asks Ember to remember something.',
+      'Save a user-requested personal preference or fact to account memory. Call ONLY when the latest actual user message explicitly asks Kairo to remember something.',
     parameters: Object.freeze({
       type: 'object',
       additionalProperties: false,
@@ -199,7 +199,7 @@ export const DELETE_PERSONAL_MEMORY_TOOL = Object.freeze({
   function: Object.freeze({
     name: DELETE_PERSONAL_MEMORY_TOOL_NAME,
     description:
-      'Forget/delete a user-requested personal preference or fact from account memory. Call ONLY when the latest actual user message explicitly asks Ember to forget or remove a saved memory.',
+      'Forget/delete a user-requested personal preference or fact from account memory. Call ONLY when the latest actual user message explicitly asks Kairo to forget or remove a saved memory.',
     parameters: Object.freeze({
       type: 'object',
       additionalProperties: false,

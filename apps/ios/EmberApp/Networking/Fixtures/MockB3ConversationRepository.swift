@@ -71,7 +71,7 @@ actor MockB3ConversationRepository: LiveConversationServiceProtocol {
             consumerID: Self.consumerID,
             agent: EmberMeDTO.Agent(
                 agentID: MockSessionTaskRepository.agentID,
-                displayName: "Ember (Mock)"
+                displayName: "Kairo (Mock)"
             ),
             conversation: EmberMeDTO.Conversation(
                 conversationID: Self.conversationID.rawValue,

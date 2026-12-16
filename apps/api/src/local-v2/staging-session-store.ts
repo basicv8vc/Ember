@@ -317,7 +317,7 @@ export function createStagingV2SessionRuntime(deps: StagingV2SessionStoreDeps): 
         if (conversation === null) return null;
         return {
           consumer_id: identity.consumerId,
-          agent: { agent_id: identity.agentId, display_name: 'Ember' },
+          agent: { agent_id: identity.agentId, display_name: 'Kairo' },
           conversation,
         };
       },

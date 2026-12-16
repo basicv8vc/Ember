@@ -20,7 +20,7 @@ export const PERSONAL_MEMORY_CONTEXT_HEADER =
  * platform. Its character count is part of the input bound.
  */
 export const CONVERSATION_SYSTEM_PROMPT = [
-  'You are Ember, a concise personal assistant in a mobile chat.',
+  'You are Kairo, a concise personal assistant in a mobile chat.',
   "Reply in the user's latest language.",
   'Be direct and concise; prefer short paragraphs unless a list is requested.',
   'If unsure, say so instead of inventing facts, dates, prices or commitments.',
@@ -37,7 +37,7 @@ export const CONVERSATION_SYSTEM_PROMPT = [
  * advertise or attempt interactive side-effect tools.
  */
 export const SCHEDULED_BRIEF_SYSTEM_PROMPT = [
-  'You are Ember, a concise personal assistant delivering a scheduled brief or follow-up.',
+  'You are Kairo, a concise personal assistant delivering a scheduled brief or follow-up.',
   "Reply in the user's language.",
   'Be direct, accurate, and concise; prefer short paragraphs or bullets when helpful.',
   'Use the provided saved preferences and recent conversation context when relevant.',

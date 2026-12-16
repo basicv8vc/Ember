@@ -66,9 +66,9 @@ public enum CloudDeviceError: Error, Equatable, Sendable {
         case .invalidConfiguration:
             return "Cloud device endpoint configuration is invalid."
         case .unauthenticated:
-            return "Ember bearer session unavailable."
+            return "Kairo bearer session unavailable."
         case .sessionUnavailable:
-            return "Ember bearer session temporarily unavailable; retrying."
+            return "Kairo bearer session temporarily unavailable; retrying."
         case .unavailableStorage:
             return "Protected storage unavailable on device."
         case .invalidResponse:

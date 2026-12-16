@@ -189,7 +189,7 @@ enum EmberCompanionCharacter: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .mochiPuff: "Toasted Mochi Puff"
         case .sootBuddy: "Cozy Soot Buddy"
-        case .plushEmber: "Plush Ember"
+        case .plushEmber: "Plush Kairo"
         case .puffSpark: "Puff & Spark"
         case .glassSpirit: "Frosted Glass Spirit"
         }

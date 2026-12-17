@@ -50,14 +50,18 @@ struct ConversationTimelineView: View {
                     VStack(spacing: 0) {
                         VStack(alignment: .leading, spacing: 18) {
                             if state.isLoading && state.timeline.isEmpty {
-                                ProgressView()
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 32)
+                                ConversationColdLaunchSkeletonView()
+                                    .transition(.opacity)
                             } else if !state.isLoading && showsSuggestions {
                                 ConversationEmptyStateView(
                                     emptyState: state.emptyState,
                                     prompts: state.suggestedPrompts,
                                     onPromptSelected: onPromptSelected
+                                )
+                                .transition(
+                                    reduceMotion
+                                        ? .opacity
+                                        : .opacity.combined(with: .offset(y: 6))
                                 )
                             }
 
@@ -82,6 +86,11 @@ struct ConversationTimelineView: View {
                                         .padding(.top, timelineRowTopSpacing(at: index, entry: entry))
                                     }
                                 }
+                                .transition(
+                                    reduceMotion
+                                        ? .opacity
+                                        : .opacity.combined(with: .offset(y: 6))
+                                )
                             }
 
                             ConversationReplyStatusView(
@@ -100,6 +109,10 @@ struct ConversationTimelineView: View {
                         .padding(.horizontal, 16)
                         .padding(.top, topContentPadding)
                         .padding(.bottom, 20)
+                        .animation(
+                            reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.88),
+                            value: state.isLoading
+                        )
 
                         Color.clear
                             .frame(height: 1)
@@ -108,6 +121,7 @@ struct ConversationTimelineView: View {
                     .modifier(LegacyTimelineContentBoundsModifier(coordinateSpaceName: scrollCoordinateSpace))
                 }
                 .coordinateSpace(name: scrollCoordinateSpace)
+                .modifier(InitialBottomAnchorModifier())
                 .modifier(
                     TimelineScrollGeometryObserverModifier(
                         coordinateSpaceName: scrollCoordinateSpace,
@@ -1052,5 +1066,121 @@ private struct TimelineViewportBoundsPreferenceKey: PreferenceKey {
 
     static func reduce(value: inout TimelineViewportBounds?, nextValue: () -> TimelineViewportBounds?) {
         value = nextValue() ?? value
+    }
+}
+
+/// Anchors multi-screen cached transcripts directly at the newest message on Frame 0 (iOS 18+)
+/// while keeping short conversations and empty states naturally aligned at the top.
+private struct InitialBottomAnchorModifier: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.defaultScrollAnchor(.bottom, for: .initialOffset)
+        } else {
+            content
+        }
+    }
+}
+
+/// Calm, Apple-style shimmering chat bubble placeholders used only during cold launch with no cache.
+/// Applies a 150ms anti-flash delay so fast responses reveal real messages directly without flicker.
+private struct ConversationColdLaunchSkeletonView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isRevealed = false
+
+    private struct BubbleSpec: Identifiable {
+        let id: Int
+        let isUser: Bool
+        let widthFraction: CGFloat
+        let height: CGFloat
+    }
+
+    private let specs: [BubbleSpec] = [
+        BubbleSpec(id: 0, isUser: true, widthFraction: 0.56, height: 42),
+        BubbleSpec(id: 1, isUser: false, widthFraction: 0.78, height: 76),
+        BubbleSpec(id: 2, isUser: true, widthFraction: 0.44, height: 42),
+        BubbleSpec(id: 3, isUser: false, widthFraction: 0.70, height: 92),
+    ]
+
+    var body: some View {
+        Group {
+            if !reduceMotion && isRevealed {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                    let phase = context.date.timeIntervalSinceReferenceDate
+                        .truncatingRemainder(dividingBy: 1.65) / 1.65
+                    skeletonRows(shimmerPhase: CGFloat(phase))
+                }
+            } else {
+                skeletonRows(shimmerPhase: nil)
+            }
+        }
+        .opacity(isRevealed ? 1 : 0)
+        .offset(y: isRevealed || reduceMotion ? 0 : 8)
+        .task {
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.28)) {
+                isRevealed = true
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("conversation.reply.waiting_for_cloud", tableName: "Conversation"))
+        .accessibilityIdentifier("conversation-loading-skeleton")
+    }
+
+    private func skeletonRows(shimmerPhase: CGFloat?) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(specs) { spec in
+                GeometryReader { proxy in
+                    let bubbleWidth = max(96, proxy.size.width * spec.widthFraction)
+                    HStack {
+                        if spec.isUser { Spacer(minLength: 0) }
+                        shimmerBubble(
+                            width: bubbleWidth,
+                            height: spec.height,
+                            isUser: spec.isUser,
+                            shimmerPhase: shimmerPhase
+                        )
+                        if !spec.isUser { Spacer(minLength: 0) }
+                    }
+                }
+                .frame(height: spec.height)
+            }
+        }
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+    }
+
+    private func shimmerBubble(
+        width: CGFloat,
+        height: CGFloat,
+        isUser: Bool,
+        shimmerPhase: CGFloat?
+    ) -> some View {
+        let baseFill = isUser
+            ? EmberDesignTokens.chatUserBubble.opacity(0.14)
+            : EmberDesignTokens.chatAgentBubble.opacity(0.75)
+
+        return RoundedRectangle(cornerRadius: 22, style: .continuous)
+            .fill(baseFill)
+            .overlay {
+                if let shimmerPhase {
+                    let start = shimmerPhase * 2.2 - 0.6
+                    let leadingStop = min(1, max(0, start - 0.25))
+                    let centerStop = min(1, max(0, start))
+                    let trailingStop = min(1, max(0, start + 0.25))
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: leadingStop),
+                            .init(color: Color.white.opacity(0.28), location: centerStop),
+                            .init(color: .clear, location: trailingStop),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                }
+            }
+            .frame(width: width, height: height)
     }
 }

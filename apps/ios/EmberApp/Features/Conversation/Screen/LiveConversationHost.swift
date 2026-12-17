@@ -43,8 +43,13 @@ final class LiveConversationHostModel {
     private var currentStreamSessionID = UUID()
     private var sessionGeneration: UInt64 = 0
     private var isStarting = false
+    private var hasAttemptedInitialStartup = false
+    private var hasCompletedInitialBootstrap = false
+    private var hasCompletedInitialRecovery = false
     private var startupReadinessTask: Task<Void, Never>?
+    private var startupHydrationTask: Task<Void, Never>?
     private var pendingDiscardTask: Task<Void, Never>?
+    private let onClearLocalCache: (@Sendable () -> Void)?
 
     let taskStore: SessionTaskStore
     let scheduleStore: ProactiveScheduleStore
@@ -74,6 +79,7 @@ final class LiveConversationHostModel {
     private(set) var profile: EmberMeDTO?
     private(set) var snapshot: ConversationSnapshot?
     private(set) var isLoading = false
+    private(set) var isSyncingInBackground = false
     private(set) var isSubmitting = false
     private(set) var isStopping = false
     private(set) var isSigningIn = false
@@ -114,6 +120,8 @@ final class LiveConversationHostModel {
         deviceExecutorJournal: CloudDeviceExecutionJournal? = nil,
         deviceExecutorWorkspace: DeviceSandboxWorkspace? = nil,
         deviceExecutorClock: (any CloudDeviceClock)? = nil,
+        initialWarmStart: LiveConversationWarmStart? = nil,
+        onClearLocalCache: (@Sendable () -> Void)? = nil,
         isMockMode: Bool = false,
         initialStagedAttachments: [ComposerAttachment] = [],
         environmentBadge: String = "LIVE CLOUD",
@@ -159,15 +167,24 @@ final class LiveConversationHostModel {
         self.pollingWindow = pollingWindow
         self.taskPollInterval = taskPollInterval
         self.monotonicNow = monotonicNow
+        self.onClearLocalCache = onClearLocalCache
+        if let initialWarmStart {
+            self.profile = initialWarmStart.profile
+            self.snapshot = initialWarmStart.snapshot
+        }
     }
 
     func start() async {
         guard !isStarting else { return }
         isStarting = true
-        isLoading = true
+        hasAttemptedInitialStartup = true
+        let hasWarmSnapshot = snapshot != nil
+        isLoading = !hasWarmSnapshot
+        isSyncingInBackground = hasWarmSnapshot
         let expectedGeneration = sessionGeneration
         defer {
             isLoading = false
+            isSyncingInBackground = false
             isStarting = false
         }
 
@@ -179,15 +196,31 @@ final class LiveConversationHostModel {
                 // signed-in user must still see the Live UI and a recovery action, not an empty Mock.
                 let bootstrapProfile = try await self.repository.bootstrap()
                 guard self.sessionGeneration == expectedGeneration, !Task.isCancelled else { return }
+                let cachedScopeChanged = self.profile.map {
+                    $0.consumerID != bootstrapProfile.consumerID
+                        || $0.conversation.conversationID != bootstrapProfile.conversation.conversationID
+                        || $0.conversation.transcriptEpoch != bootstrapProfile.conversation.transcriptEpoch
+                } ?? false
+                if cachedScopeChanged {
+                    self.snapshot = nil
+                    self.streamedWebEvidenceByConversation.removeAll()
+                    self.onClearLocalCache?()
+                    self.isLoading = true
+                    self.isSyncingInBackground = false
+                }
                 self.profile = bootstrapProfile
+                self.hasCompletedInitialBootstrap = true
                 self.requiresSignIn = false
                 self.signInErrorMessage = nil
                 self.applyStoredDeviceExecutorPreference(for: bootstrapProfile)
                 do {
-                    let recovered = try await self.repository.recoverAfterRelaunch()
+                    let recovered = try await self.repository.recoverAfterRelaunch(includeWebEvidence: false)
                     guard self.sessionGeneration == expectedGeneration, !Task.isCancelled else { return }
                     recoveredSnapshot = recovered
-                    self.snapshot = recovered
+                    self.hasCompletedInitialRecovery = true
+                    if self.snapshot != recovered {
+                        self.snapshot = recovered
+                    }
                     let persistedPending = (try? await self.repository.pending())?.text
                     if !self.isSubmitting || persistedPending != nil {
                         self.pendingOutgoingText = persistedPending
@@ -197,25 +230,33 @@ final class LiveConversationHostModel {
                         self.status = nil
                         self.refreshErrorMessage = nil
                         self.reply = .idle
+                        if persistedPending == nil {
+                            self.command = .idle
+                        }
                         if let rejected = try await self.repository.rejectedDraft() {
                             self.applyRejectedSubmission(draftText: rejected.text, reason: .previousDraft)
                         }
                     }
                     if try await self.repository.activeTurn() != nil {
+                        self.command = .acknowledged
                         self.reply = .generating
                         if self.isViewVisible && self.isSceneActive {
                             self.beginPolling()
                         }
                     }
+                } catch is CancellationError {
+                    return
                 } catch let error as AuthError where error.requiresNewSignIn || error == .accessDenied {
                     guard self.sessionGeneration == expectedGeneration else { return }
-                    self.applyAuthFailure(error)
+                    await self.applyAuthFailure(error)
                 } catch let error as LiveB1Failure where error == .unavailable {
                     guard self.sessionGeneration == expectedGeneration else { return }
                     let persistedPending = (try? await self.repository.pending())?.text
                     self.pendingOutgoingText = persistedPending
                     if persistedPending != nil {
                         self.applyServiceUnavailable()
+                    } else if self.snapshot != nil {
+                        self.refreshErrorMessage = LiveConversationCopy.loadUnavailableMessage
                     } else {
                         self.command = .unknownAcknowledgement
                         self.reply = .failed(
@@ -228,14 +269,17 @@ final class LiveConversationHostModel {
                     guard self.sessionGeneration == expectedGeneration else { return }
                     let persistedPending = (try? await self.repository.pending())?.text
                     self.pendingOutgoingText = persistedPending
-                    self.command = .unknownAcknowledgement
                     if persistedPending != nil {
+                        self.command = .unknownAcknowledgement
                         self.reply = .failed(
                             message: LiveConversationCopy.sendUnknownAckMessage,
                             retryable: true
                         )
                         self.status = LiveConversationCopy.sendUnknownAckStatus
+                    } else if self.snapshot != nil {
+                        self.refreshErrorMessage = LiveConversationCopy.loadUnavailableMessage
                     } else {
+                        self.command = .unknownAcknowledgement
                         self.reply = .failed(
                             message: LiveConversationCopy.loadUnavailableMessage,
                             retryable: true
@@ -243,22 +287,30 @@ final class LiveConversationHostModel {
                         self.status = LiveConversationCopy.loadUnavailableStatus
                     }
                 }
+            } catch is CancellationError {
+                return
             } catch let error as AuthError where error == .accessDenied {
                 guard self.sessionGeneration == expectedGeneration else { return }
+                await self.clearWarmStartOnAuthFailure()
                 self.requiresSignIn = true
                 let message = LiveConversationCopy.signInNotAllowlisted
                 self.signInErrorMessage = message
                 self.status = message
             } catch let error as AuthError where error.requiresNewSignIn {
                 guard self.sessionGeneration == expectedGeneration else { return }
+                await self.clearWarmStartOnAuthFailure()
                 self.requiresSignIn = true
                 self.signInErrorMessage = nil
                 self.status = LiveConversationCopy.signInPrompt
             } catch {
                 guard self.sessionGeneration == expectedGeneration else { return }
                 // A failed bootstrap never causes a switch to the Mock conversation.
-                self.reply = .failed(message: LiveConversationCopy.connectionUnavailable, retryable: true)
-                self.status = nil
+                if self.snapshot != nil {
+                    self.refreshErrorMessage = LiveConversationCopy.connectionUnavailable
+                } else {
+                    self.reply = .failed(message: LiveConversationCopy.connectionUnavailable, retryable: true)
+                    self.status = nil
+                }
             }
         }
         startupReadinessTask = readinessTask
@@ -267,15 +319,64 @@ final class LiveConversationHostModel {
             startupReadinessTask = nil
         }
         isLoading = false
+        isSyncingInBackground = false
 
         guard sessionGeneration == expectedGeneration,
               !Task.isCancelled,
               let recovered = recoveredSnapshot else { return }
 
-        async let tasksWork: Void = syncTasksFromCloud(snapshot: recovered)
-        async let deviceWork: Void = syncCloudDeviceExecutorState()
-        async let capabilitiesWork: Void = refreshSchedulesAndMemoryCapabilities()
-        _ = await (tasksWork, deviceWork, capabilitiesWork)
+        let hydrationTask = Task { @MainActor [weak self] in
+            guard let self,
+                  self.sessionGeneration == expectedGeneration,
+                  !Task.isCancelled,
+                  !self.requiresSignIn else { return }
+            async let webEvidenceWork: Void = self.hydrateWebEvidence(
+                for: recovered,
+                expectedGeneration: expectedGeneration
+            )
+            async let tasksWork: Void = self.syncTasksFromCloud(snapshot: recovered)
+            async let deviceWork: Void = self.syncCloudDeviceExecutorState()
+            async let capabilitiesWork: Void = self.refreshSchedulesAndMemoryCapabilities()
+            _ = await (webEvidenceWork, tasksWork, deviceWork, capabilitiesWork)
+        }
+        startupHydrationTask = hydrationTask
+        await hydrationTask.value
+        if sessionGeneration == expectedGeneration {
+            startupHydrationTask = nil
+        }
+    }
+
+    private func clearWarmStartOnAuthFailure() async {
+        hasAttemptedInitialStartup = false
+        hasCompletedInitialBootstrap = false
+        hasCompletedInitialRecovery = false
+        profile = nil
+        snapshot = nil
+        streamedWebEvidenceByConversation.removeAll()
+        refreshErrorMessage = nil
+        onClearLocalCache?()
+        await repository.clearSnapshotCache()
+    }
+
+    private func hydrateWebEvidence(
+        for recovered: ConversationSnapshot,
+        expectedGeneration: UInt64
+    ) async {
+        guard !recovered.messages.isEmpty else { return }
+        guard let hydrated = try? await repository.hydrateWebEvidence(for: recovered) else { return }
+        guard sessionGeneration == expectedGeneration,
+              !Task.isCancelled,
+              !requiresSignIn else { return }
+        guard let current = snapshot, current.conversation.id == hydrated.conversation.id else { return }
+        let mergedEvidence = current.webEvidenceByMessageID.merging(hydrated.webEvidenceByMessageID) { _, new in new }
+        if mergedEvidence != current.webEvidenceByMessageID {
+            snapshot = ConversationSnapshot(
+                conversation: current.conversation,
+                messages: current.messages,
+                assistantTurns: current.assistantTurns,
+                webEvidenceByMessageID: mergedEvidence
+            )
+        }
     }
 
     func signIn() async {
@@ -288,7 +389,10 @@ final class LiveConversationHostModel {
             try await auth.signInWithApple()
             let bootstrapProfile = try await repository.bootstrap()
             profile = bootstrapProfile
+            hasAttemptedInitialStartup = true
+            hasCompletedInitialBootstrap = true
             let loaded = try await repository.load()
+            hasCompletedInitialRecovery = true
             snapshot = loaded
             pendingOutgoingText = nil
             streamingReplyText = nil
@@ -331,6 +435,9 @@ final class LiveConversationHostModel {
         previousStreamTask?.cancel()
         streamTask = nil
         streamingReplyText = nil
+        let previousHydrationTask = startupHydrationTask
+        previousHydrationTask?.cancel()
+        startupHydrationTask = nil
         taskObserverTask?.cancel()
         taskObserverTask = nil
         conversationRefreshTask?.cancel()
@@ -347,6 +454,9 @@ final class LiveConversationHostModel {
         if let previousStreamTask {
             _ = await previousStreamTask.value
         }
+        if let previousHydrationTask {
+            _ = await previousHydrationTask.value
+        }
         await enqueueDeviceExecutorOperation { [weak self] in
             await self?.cloudDeviceMonitor?.stop()
         }
@@ -354,9 +464,11 @@ final class LiveConversationHostModel {
         switch await auth.logout() {
         case .revokedRemotely, .alreadyInvalidated:
             clearLiveState()
+            await repository.clearSnapshotCache()
             status = String(localized: "conversation.live.signed_out", table: "Conversation")
         case .remoteUnconfirmed:
             clearLiveState()
+            await repository.clearSnapshotCache()
             status = String(localized: "conversation.live.sign_out_unconfirmed", table: "Conversation")
         case .localCleanupFailed:
             status = String(localized: "conversation.live.sign_out_local_error", table: "Conversation")
@@ -467,6 +579,8 @@ final class LiveConversationHostModel {
         sessionGeneration &+= 1
         startupReadinessTask?.cancel()
         startupReadinessTask = nil
+        startupHydrationTask?.cancel()
+        startupHydrationTask = nil
         pendingDiscardTask?.cancel()
         pendingDiscardTask = nil
         currentPollSessionID = UUID()
@@ -491,6 +605,11 @@ final class LiveConversationHostModel {
             }
         }
         deviceExecutorError = nil
+        hasAttemptedInitialStartup = false
+        hasCompletedInitialBootstrap = false
+        hasCompletedInitialRecovery = false
+        isSyncingInBackground = false
+        onClearLocalCache?()
         profile = nil
         snapshot = nil
         requiresSignIn = true
@@ -762,9 +881,18 @@ final class LiveConversationHostModel {
             guard sessionGeneration == startGeneration, !Task.isCancelled else { return }
         }
 
+        var waitedForStartup = false
         if let startupReadinessTask {
+            waitedForStartup = true
             await startupReadinessTask.value
             guard sessionGeneration == startGeneration, !Task.isCancelled else { return }
+        } else if hasAttemptedInitialStartup && (!hasCompletedInitialBootstrap || !hasCompletedInitialRecovery) {
+            waitedForStartup = true
+            await start()
+            guard sessionGeneration == startGeneration, !Task.isCancelled else { return }
+        }
+
+        if waitedForStartup {
             if requiresSignIn {
                 pendingOutgoingText = nil
                 command = .idle
@@ -780,7 +908,7 @@ final class LiveConversationHostModel {
                 pendingOutgoingText = (try? await repository.pending())?.text
                 return
             }
-            if profile == nil {
+            if !hasCompletedInitialBootstrap || !hasCompletedInitialRecovery {
                 if !trimmedOutgoing.isEmpty {
                     rejectedDraftText = text
                     pendingRejectedDraftRestoration = PendingRejectedDraft(id: UUID(), text: text)
@@ -793,8 +921,10 @@ final class LiveConversationHostModel {
 
         do {
             let sendSession = try await repository.sendStreaming(text: text, attachmentIDs: attachmentIDs)
-            if profile == nil, let hydrated = try? await repository.bootstrap() {
+            if !hasCompletedInitialBootstrap, let hydrated = try? await repository.bootstrap() {
                 profile = hydrated
+                hasCompletedInitialBootstrap = true
+                hasCompletedInitialRecovery = true
                 requiresSignIn = false
                 applyStoredDeviceExecutorPreference(for: hydrated)
             }
@@ -818,7 +948,7 @@ final class LiveConversationHostModel {
                 await syncTasksFromCloud(snapshot: loaded)
             }
         } catch let error as AuthError where error.requiresNewSignIn || error == .accessDenied {
-            applyAuthFailure(error)
+            await applyAuthFailure(error)
         } catch let error as LiveB1Failure where error == .unavailable {
             applyServiceUnavailable()
         } catch let error as LiveB1Failure where error == .unknownAcknowledgement {
@@ -869,7 +999,7 @@ final class LiveConversationHostModel {
     }
 
     func retry() async {
-        if profile == nil {
+        if !hasCompletedInitialBootstrap || !hasCompletedInitialRecovery {
             await start()
             return
         }
@@ -908,7 +1038,7 @@ final class LiveConversationHostModel {
                 await syncTasksFromCloud(snapshot: loaded)
             }
         } catch let error as AuthError where error.requiresNewSignIn || error == .accessDenied {
-            applyAuthFailure(error)
+            await applyAuthFailure(error)
         } catch let error as LiveB1Failure where error == .staleEpoch || error == .conflict {
             let storedDraft = (try? await repository.rejectedDraft())?.text
             applyRejectedSubmission(draftText: storedDraft ?? pendingOutgoingText, reason: .conflict)
@@ -1003,7 +1133,7 @@ final class LiveConversationHostModel {
         do {
             cancelResult = try await repository.cancelActiveTurn()
         } catch let error as AuthError where error.requiresNewSignIn || error == .accessDenied {
-            applyAuthFailure(error)
+            await applyAuthFailure(error)
             return
         } catch {
             status = LiveConversationCopy.cancelStatusUnknown
@@ -1037,7 +1167,7 @@ final class LiveConversationHostModel {
             refreshErrorMessage = nil
             await syncTasksFromCloud(snapshot: loaded)
         } catch let error as AuthError where error.requiresNewSignIn || error == .accessDenied {
-            applyAuthFailure(error)
+            await applyAuthFailure(error)
         } catch {
             refreshErrorMessage = LiveConversationCopy.refreshUnavailable
         }
@@ -1062,7 +1192,7 @@ final class LiveConversationHostModel {
                 await refreshTasks()
             }
         case .tasks:
-            if profile == nil,
+            if !hasCompletedInitialBootstrap || !hasCompletedInitialRecovery,
                !requiresSignIn,
                !isLoading,
                !isSigningIn,
@@ -1081,7 +1211,7 @@ final class LiveConversationHostModel {
             _ = await inFlight.value
             guard !Task.isCancelled else { return }
         }
-        if profile == nil,
+        if !hasCompletedInitialBootstrap || !hasCompletedInitialRecovery,
            !requiresSignIn,
            !isLoading,
            !isSubmitting,
@@ -1112,11 +1242,13 @@ final class LiveConversationHostModel {
     }
 
     private var canPerformBackgroundRefresh: Bool {
-        !isLoading && !isSigningIn && canArmScheduleArrival
+        hasCompletedInitialBootstrap && hasCompletedInitialRecovery && !isStarting && !isLoading && !isSyncingInBackground && !isSigningIn && canArmScheduleArrival
     }
 
     private var canArmScheduleArrival: Bool {
-        profile != nil
+        hasCompletedInitialBootstrap
+            && hasCompletedInitialRecovery
+            && profile != nil
             && !requiresSignIn
             && !isSubmitting
             && !isSigningOut
@@ -1172,7 +1304,7 @@ final class LiveConversationHostModel {
             return
         } catch let error as AuthError where error.requiresNewSignIn || error == .accessDenied {
             guard sessionGeneration == expectedGeneration else { return }
-            applyAuthFailure(error)
+            await applyAuthFailure(error)
         } catch {
             guard sessionGeneration == expectedGeneration, !Task.isCancelled else { return }
             refreshErrorMessage = LiveConversationCopy.refreshUnavailable
@@ -1474,6 +1606,7 @@ final class LiveConversationHostModel {
             emptyState: emptyState,
             showsEmptyState: timeline.isEmpty && id != nil,
             isLoading: isLoading,
+            isSyncingInBackground: isSyncingInBackground,
             isSubmitting: isSubmitting,
             isStopping: isStopping,
             streamingReplyText: streamingReplyText,
@@ -2056,7 +2189,7 @@ final class LiveConversationHostModel {
                 } catch is CancellationError {
                     return
                 } catch let error as AuthError where error.requiresNewSignIn || error == .accessDenied {
-                    self.applyAuthFailure(error)
+                    await self.applyAuthFailure(error)
                     return
                 } catch {
                     self.refreshErrorMessage = LiveConversationCopy.refreshUnavailable
@@ -2202,7 +2335,7 @@ final class LiveConversationHostModel {
                     return
                 } catch let error as AuthError where error.requiresNewSignIn || error == .accessDenied {
                     guard currentPollSessionID == sessionID, !Task.isCancelled else { return }
-                    applyAuthFailure(error)
+                    await applyAuthFailure(error)
                     pollTask = nil
                     return
                 } catch {
@@ -2226,8 +2359,9 @@ final class LiveConversationHostModel {
         case previousDraft
     }
 
-    private func applyAuthFailure(_ error: AuthError) {
+    private func applyAuthFailure(_ error: AuthError) async {
         clearLiveState()
+        await repository.clearSnapshotCache()
         let message = error == .accessDenied
             ? LiveConversationCopy.signInNotAllowlisted
             : LiveAuthEntryModel.message(for: error)

@@ -20,6 +20,7 @@ struct ConversationScreen<TopNotices: View>: View {
     @State private var isAttachmentMenuPresented = false
     @State private var isAttachmentMenuOverlayVisible = false
     @State private var isCompanionSettingsPresented = false
+    @State private var showsSubtleSyncAura = false
     @State private var companionStore = EmberCompanionStore.shared
 
     init(
@@ -165,6 +166,21 @@ struct ConversationScreen<TopNotices: View>: View {
                 isAttachmentMenuPresented = false
             }
         }
+        .task(id: state.isSyncingInBackground) {
+            if state.isSyncingInBackground {
+                // Apple HIG anti-flash threshold: never show sync breathing if cloud revalidation
+                // finishes within 300ms.
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled, state.isSyncingInBackground else { return }
+                withAnimation(.easeInOut(duration: 0.35)) {
+                    showsSubtleSyncAura = true
+                }
+            } else if showsSubtleSyncAura {
+                withAnimation(.easeOut(duration: 0.25)) {
+                    showsSubtleSyncAura = false
+                }
+            }
+        }
         .background(EmberDesignTokens.chatCanvas.ignoresSafeArea())
         .tint(EmberDesignTokens.chatBrandInk)
         .fullScreenCover(isPresented: $isCompanionSettingsPresented) {
@@ -219,6 +235,7 @@ struct ConversationScreen<TopNotices: View>: View {
                         isThinking: state.replyState == .generating
                             || state.isSubmitting
                             || (workSummary?.activeCount ?? 0) > 0,
+                        isSyncing: showsSubtleSyncAura,
                         isUserTyping: composerIsFocused || !draft.isEmpty,
                         typingProgress: min(1.0, Double(draft.count) / 28.0)
                     )

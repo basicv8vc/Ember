@@ -277,6 +277,7 @@ struct EmberCompanionAvatarView: View {
     var size: CGFloat = 48
     var isAnimated: Bool = true
     var isThinking: Bool = false
+    var isSyncing: Bool = false
     var isUserTyping: Bool = false
     var typingProgress: Double = 0
     var interactiveRubbing: Bool = false
@@ -407,9 +408,14 @@ struct EmberCompanionAvatarView: View {
         let tiltDegrees: Double = swayWave * (isThinking ? 13.0 : 7.5) + typingTilt + normRubX * 26.0 + gyro.yaw * 14.0
         let yawDegrees: Double = gyro.yaw * 38.0 + normRubX * 38.0
         let pitchDegrees: Double = gyro.pitch * 30.0 + typingPitch - normRubY * 32.0
-        let auraOpacity: Double = isThinking
-            ? (0.38 + 0.22 * (breathWave * 0.5 + 0.5))
-            : (colorTone == .original ? (rubMag * 0.28) : (0.18 + rubMag * 0.24))
+        let syncWave = shouldAnimate ? (sin(t * 2.1) * 0.5 + 0.5) : 0.5
+        let auraOpacity: Double = if isThinking {
+            0.38 + 0.22 * (breathWave * 0.5 + 0.5)
+        } else if isSyncing {
+            0.14 + 0.16 * syncWave + rubMag * 0.18
+        } else {
+            colorTone == .original ? (rubMag * 0.28) : (0.18 + rubMag * 0.24)
+        }
 
         return ZStack {
             if auraOpacity > 0.01 {

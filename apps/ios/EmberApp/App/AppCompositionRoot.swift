@@ -126,23 +126,37 @@ private enum LiveComposition {
         let appSupport = FileManager.default.urls(
             for: .applicationSupportDirectory, in: .userDomainMask
         )[0]
-        let journal = LiveConversationJournal(
-            directory: appSupport.appendingPathComponent(target.journalSubdirectory, isDirectory: true)
-        )
+        let journalDirectory = appSupport.appendingPathComponent(target.journalSubdirectory, isDirectory: true)
+        let journal = LiveConversationJournal(directory: journalDirectory)
+        let snapshotCache = LiveConversationSnapshotCache(directory: journalDirectory)
+        let sessionStore = KeychainSessionStore(configuration: target.keychainConfiguration)
         let fence = FileSessionRecoveryFence(
             directory: appSupport.appendingPathComponent(target.authFenceSubdirectory, isDirectory: true)
         )
+        // Hydrate the read-only transcript cache synchronously only when an unfenced Keychain
+        // session exists and matches the cached consumer ID.
+        let warmStart: LiveConversationWarmStart? = if !fence.isArmed,
+                                                       let storedSession = try? sessionStore.load() {
+            snapshotCache.loadWarmStartSynchronously(for: storedSession.consumerID)
+        } else {
+            nil
+        }
         let auth = LiveAuthSessionCoordinator(dependencies: .init(
             api: api,
             transport: transport,
-            store: KeychainSessionStore(configuration: target.keychainConfiguration),
+            store: sessionStore,
             appleSignIn: AppleSignInAuthorizer(),
             fence: fence,
-            signOutCleanupHooks: [{ try? await journal.reset() }]
+            signOutCleanupHooks: [{
+                try? await journal.reset()
+                snapshotCache.clear()
+            }]
         ))
         let repository = LiveConversationRepository(
             client: LiveB1ConversationClient(auth: auth),
             journal: journal,
+            snapshotCache: snapshotCache,
+            initialWarmStart: warmStart,
             supportsStreaming: true
         )
         let taskRepository = LiveB1SessionTaskRepository(auth: auth)
@@ -161,6 +175,8 @@ private enum LiveComposition {
             audioService: audioService,
             cloudBaseURL: target.baseURL,
             deviceAuthProvider: auth,
+            initialWarmStart: warmStart,
+            onClearLocalCache: { snapshotCache.clear() },
             environmentBadge: target.environmentBadge
         )
     }

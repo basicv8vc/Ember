@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Preference key reporting the `+` trigger button's bounds so the Hielo-inspired morphing menu
-/// can bloom directly out of the `+` circle in screen coordinates using 100% public SwiftUI APIs.
+/// can bloom directly out of the `+` trigger in screen coordinates using 100% public SwiftUI APIs.
 struct ConversationAttachmentButtonAnchorKey: PreferenceKey {
     static let defaultValue: Anchor<CGRect>? = nil
 
@@ -784,7 +784,7 @@ struct ConversationComposer: View {
     }
 }
 
-/// Morphs the `+` Liquid Glass circle directly into a sleek Hielo-style floating menu card
+/// Morphs the `+` attachment trigger directly into a sleek Hielo-style floating menu card
 /// and back again on tap outside, action selection, or swipe-down drag.
 struct ConversationAttachmentPopoverOverlay: View {
     @Binding var isPresented: Bool

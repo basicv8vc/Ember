@@ -24,6 +24,7 @@ protocol LiveConversationServiceProtocol: Sendable {
     func reconcilePending() async throws -> LiveB1Receipt?
     func pollActiveTurn() async throws -> LiveB1Turn?
     func cancelActiveTurn() async throws -> LiveB1Turn?
+    func clearSnapshotCache() async
     func clearOnLogout() async
 }
 
@@ -48,6 +49,8 @@ extension LiveConversationServiceProtocol {
     func hydrateWebEvidence(for snapshot: ConversationSnapshot) async throws -> ConversationSnapshot {
         snapshot
     }
+
+    func clearSnapshotCache() async {}
 }
 
 protocol LiveAuthControlling: Sendable {

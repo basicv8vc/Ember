@@ -499,13 +499,17 @@ final class LiveConversationInstantColdLaunchTests: XCTestCase {
         let directory = makeTempDirectory()
         let conversationID = AuthFixture.conversationID.uuidString.lowercased()
         let msg1ID = "55555555-5555-4555-8555-555555555401"
+        let messageAfterCursors = ColdLaunchLockedBox<[String]>([])
 
         register { request in
             let path = request.url?.path ?? ""
+            let queryItems = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems
+            let after = queryItems?.first(where: { $0.name == "after" })?.value ?? "0"
             if request.httpMethod == "GET", path == "/v1/me/tasks" {
                 return .json(statusCode: 200, body: #"{"tasks":[]}"#)
             }
             if request.httpMethod == "GET", path == "/v1/conversations/\(conversationID)/messages" {
+                messageAfterCursors.modify { $0.append(after) }
                 return .json(statusCode: 200, body: """
                 {
                   "conversation_id":"\(conversationID)",
@@ -526,7 +530,7 @@ final class LiveConversationInstantColdLaunchTests: XCTestCase {
         await first.model.start()
         XCTAssertTrue(FileManager.default.fileExists(atPath: first.cache.fileURL.path))
 
-        // Launch 2 receives 401 -> must wipe memory + disk cache and require sign-in.
+        // Launch 2 receives 401 (both initial and post-refresh retry) -> must wipe memory + disk cache and require sign-in.
         let revoked = try makeHostSetup(
             directory: directory,
             bootstrapResults: [.failure(.unauthenticated)]
@@ -537,6 +541,29 @@ final class LiveConversationInstantColdLaunchTests: XCTestCase {
         XCTAssertNil(revoked.model.snapshot)
         XCTAssertNil(revoked.model.profile)
         XCTAssertFalse(FileManager.default.fileExists(atPath: revoked.cache.fileURL.path))
+
+        // Re-seed cache, then verify 403 (accessDenied) clears BOTH disk cache and repository's in-memory cache
+        // (subsequent load starts from after=0 rather than using stale cached sequence).
+        let reseeded = try makeHostSetup(directory: directory)
+        await reseeded.model.start()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: reseeded.cache.fileURL.path))
+
+        let denied = try makeHostSetup(
+            directory: directory,
+            bootstrapResults: [
+                .failure(.accessDenied),
+                .success(AuthFixture.me(transcriptEpoch: 0)),
+            ]
+        )
+        XCTAssertEqual(denied.model.snapshot?.messages.count, 1)
+        await denied.model.start()
+        XCTAssertTrue(denied.model.requiresSignIn)
+        XCTAssertNil(denied.model.snapshot)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: denied.cache.fileURL.path))
+
+        messageAfterCursors.modify { $0.removeAll() }
+        _ = try await denied.repository.load(includeWebEvidence: false)
+        XCTAssertEqual(messageAfterCursors.read(), ["0"])
 
         // Seed cache again and verify explicit sign-out also wipes disk cache.
         let third = try makeHostSetup(directory: directory)
@@ -590,6 +617,333 @@ final class LiveConversationInstantColdLaunchTests: XCTestCase {
         XCTAssertNil(signedOut.model.profile)
     }
 
+    func testSignOutDuringInFlightWebEvidenceHydrationDoesNotResurrectDiskCache() async throws {
+        let directory = makeTempDirectory()
+        let conversationID = AuthFixture.conversationID.uuidString.lowercased()
+        let msg1ID = "55555555-5555-4555-8555-555555555601"
+        let webEvidenceStarted = ColdLaunchLockedBox(false)
+
+        register { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "GET", path == "/v1/me/tasks" {
+                return .json(statusCode: 200, body: #"{"tasks":[]}"#)
+            }
+            if request.httpMethod == "GET", path == "/v1/conversations/\(conversationID)/messages" {
+                return .json(statusCode: 200, body: """
+                {
+                  "conversation_id":"\(conversationID)",
+                  "transcript_epoch":0,
+                  "messages":[
+                    {"message_id":"\(msg1ID)","sequence":1,"created_at":"2026-12-01T09:00:00Z","kind":"ember","text":"Warm reply","model_label":"deepseek-chat","simulated":false}
+                  ],
+                  "next_after":1,
+                  "has_more":false
+                }
+                """)
+            }
+            if request.httpMethod == "GET", path == "/v2/conversations/\(conversationID)/web-evidence" {
+                webEvidenceStarted.modify { $0 = true }
+                var response = URLProtocolStubResponse.json(statusCode: 200, body: """
+                {
+                  "conversation_id":"\(conversationID)",
+                  "transcript_epoch":0,
+                  "items":[
+                    {
+                      "response_message_id":"\(msg1ID)",
+                      "sequence":1,
+                      "web_evidence":{
+                        "schema_version":1,
+                        "turn_id":"88888888-8888-4888-8888-888888888601",
+                        "status":"completed",
+                        "sources":[
+                          {"source_id":"s1","index":1,"title":"Source","url":"https://example.com","domain":"example.com","fetched":true}
+                        ]
+                      }
+                    }
+                  ],
+                  "next_after":1,
+                  "has_more":false
+                }
+                """)
+                response.delayNanoseconds = 250_000_000
+                return response
+            }
+            return .json(statusCode: 404, body: "{}")
+        }
+
+        let setup = try makeHostSetup(directory: directory)
+        let startTask = Task { await setup.model.start() }
+
+        // Wait until phase-2 web-evidence hydration is suspended in-flight, then sign out.
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !webEvidenceStarted.read() && ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(webEvidenceStarted.read(), "Expected web-evidence hydration to start")
+
+        await setup.model.signOut()
+        await startTask.value
+        try? await Task.sleep(for: .milliseconds(320))
+
+        XCTAssertTrue(setup.model.requiresSignIn)
+        XCTAssertNil(setup.model.snapshot)
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: setup.cache.fileURL.path),
+            "In-flight hydration resuming after sign-out must never resurrect the disk cache"
+        )
+    }
+
+    func testConcurrentLoadDuringWebEvidenceHydrationNeverPersistsStaleMessagesWithNewerCursor() async throws {
+        let directory = makeTempDirectory()
+        let conversationID = AuthFixture.conversationID.uuidString.lowercased()
+        let msg1ID = "55555555-5555-4555-8555-555555555701"
+        let msg2ID = "55555555-5555-4555-8555-555555555702"
+        let msg3ID = "55555555-5555-4555-8555-555555555703"
+        let msg4ID = "55555555-5555-4555-8555-555555555704"
+        let hasMessages34 = ColdLaunchLockedBox(false)
+        let webEvidenceCallCount = ColdLaunchLockedBox(0)
+
+        register { request in
+            let path = request.url?.path ?? ""
+            let queryItems = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems
+            let after = Int(queryItems?.first(where: { $0.name == "after" })?.value ?? "0") ?? 0
+
+            if request.httpMethod == "GET", path == "/v1/conversations/\(conversationID)/messages" {
+                var items: [String] = []
+                if after < 1 {
+                    items.append("""
+                    {"message_id":"\(msg1ID)","sequence":1,"created_at":"2026-12-01T09:00:00Z","kind":"user","text":"One","client_submission_id":"66666666-6666-4666-8666-666666666701"}
+                    """)
+                }
+                if after < 2 {
+                    items.append("""
+                    {"message_id":"\(msg2ID)","sequence":2,"created_at":"2026-12-01T09:00:01Z","kind":"ember","text":"Two","model_label":"deepseek-chat","simulated":false}
+                    """)
+                }
+                if hasMessages34.read(), after < 3 {
+                    items.append("""
+                    {"message_id":"\(msg3ID)","sequence":3,"created_at":"2026-12-01T09:01:00Z","kind":"user","text":"Three","client_submission_id":"66666666-6666-4666-8666-666666666703"}
+                    """)
+                }
+                if hasMessages34.read(), after < 4 {
+                    items.append("""
+                    {"message_id":"\(msg4ID)","sequence":4,"created_at":"2026-12-01T09:01:01Z","kind":"ember","text":"Four","model_label":"deepseek-chat","simulated":false}
+                    """)
+                }
+                let nextAfter = hasMessages34.read() ? max(after, 4) : max(after, 2)
+                return .json(statusCode: 200, body: """
+                {
+                  "conversation_id":"\(conversationID)",
+                  "transcript_epoch":0,
+                  "messages":[\(items.joined(separator: ","))],
+                  "next_after":\(nextAfter),
+                  "has_more":false
+                }
+                """)
+            }
+            if request.httpMethod == "GET", path == "/v2/conversations/\(conversationID)/web-evidence" {
+                var callNum = 0
+                webEvidenceCallCount.modify {
+                    $0 += 1
+                    callNum = $0
+                }
+                var response = URLProtocolStubResponse.json(statusCode: 200, body: """
+                {
+                  "conversation_id":"\(conversationID)",
+                  "transcript_epoch":0,
+                  "items":[],
+                  "next_after":\(max(after, 2)),
+                  "has_more":false
+                }
+                """)
+                if callNum == 1 {
+                    response.delayNanoseconds = 200_000_000
+                }
+                return response
+            }
+            return .json(statusCode: 404, body: "{}")
+        }
+
+        let setup = try makeHostSetup(directory: directory)
+        _ = try await setup.repository.bootstrap()
+        let initial = try await setup.repository.load(includeWebEvidence: false)
+        XCTAssertEqual(initial.messages.map(\.sequence), [1, 2])
+
+        // Start hydration for older snapshot [1, 2], then concurrently load [3, 4] while hydration is suspended.
+        let hydrateTask = Task { try await setup.repository.hydrateWebEvidence(for: initial) }
+        try? await Task.sleep(for: .milliseconds(30))
+        hasMessages34.modify { $0 = true }
+        let newer = try await setup.repository.load(includeWebEvidence: false)
+        XCTAssertEqual(newer.messages.map(\.sequence), [1, 2, 3, 4])
+
+        _ = try await hydrateTask.value
+
+        let persisted = try XCTUnwrap(setup.cache.loadWarmStartSynchronously(for: AuthFixture.consumerID))
+        XCTAssertEqual(persisted.highestSequence, 4)
+        XCTAssertEqual(
+            persisted.snapshot.messages.map(\.sequence),
+            [1, 2, 3, 4],
+            "Persisted cache must never pair older messages [1, 2] with newer highestSequence 4"
+        )
+    }
+
+    func testOfflineWarmLaunchSendRestoresDraftWithoutFalseUnknownAcknowledgementAndRetryRunsStart() async throws {
+        let directory = makeTempDirectory()
+        let conversationID = AuthFixture.conversationID.uuidString.lowercased()
+        let msg1ID = "55555555-5555-4555-8555-555555555801"
+
+        register { request in
+            let path = request.url?.path ?? ""
+            let queryItems = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems
+            let after = Int(queryItems?.first(where: { $0.name == "after" })?.value ?? "0") ?? 0
+
+            if request.httpMethod == "GET", path == "/v1/me/tasks" {
+                return .json(statusCode: 200, body: #"{"tasks":[]}"#)
+            }
+            if request.httpMethod == "GET", path == "/v1/conversations/\(conversationID)/messages" {
+                let messages = after < 1
+                    ? """
+                    {"message_id":"\(msg1ID)","sequence":1,"created_at":"2026-12-01T09:00:00Z","kind":"ember","text":"Cached reply","model_label":"deepseek-chat","simulated":false}
+                    """
+                    : ""
+                return .json(statusCode: 200, body: """
+                {
+                  "conversation_id":"\(conversationID)",
+                  "transcript_epoch":0,
+                  "messages":[\(messages)],
+                  "next_after":1,
+                  "has_more":false
+                }
+                """)
+            }
+            return .json(statusCode: 404, body: "{}")
+        }
+
+        // Seed cache on launch 1.
+        let seeded = try makeHostSetup(directory: directory)
+        await seeded.model.start()
+        XCTAssertEqual(seeded.model.snapshot?.messages.count, 1)
+
+        // Launch 2 offline: bootstrap fails twice (initial start + send retry), then succeeds on retry().
+        let offline = try makeHostSetup(
+            directory: directory,
+            bootstrapResults: [
+                .failure(.offline),
+                .failure(.offline),
+                .success(AuthFixture.me(transcriptEpoch: 0)),
+            ]
+        )
+        await offline.model.start()
+        XCTAssertEqual(offline.model.snapshot?.messages.count, 1)
+        XCTAssertEqual(offline.model.refreshErrorMessage, LiveConversationCopy.connectionUnavailable)
+
+        // Attempting to send while bootstrap hasn't succeeded must restore draft cleanly without
+        // falsely claiming unknown acknowledgement.
+        await offline.model.send("Draft while offline")
+        XCTAssertEqual(offline.model.command, .idle)
+        XCTAssertNil(offline.model.pendingOutgoingText)
+        XCTAssertEqual(offline.model.rejectedDraftText, "Draft while offline")
+        XCTAssertEqual(offline.model.pendingRejectedDraftRestoration?.text, "Draft while offline")
+        XCTAssertEqual(offline.model.snapshot?.messages.count, 1)
+
+        // retry() must run start() cleanly when initial bootstrap hasn't completed yet.
+        await offline.model.retry()
+        XCTAssertNil(offline.model.refreshErrorMessage)
+        XCTAssertEqual(offline.model.snapshot?.messages.count, 1)
+    }
+
+    func testEpochChangeWithSubsequentLoadFailureImmediatelyDiscardsStaleCache() async throws {
+        let directory = makeTempDirectory()
+        let conversationID = AuthFixture.conversationID.uuidString.lowercased()
+        let oldMsgID = "55555555-5555-4555-8555-555555555901"
+        let failMessagesWith503 = ColdLaunchLockedBox(false)
+
+        register { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "GET", path == "/v1/me/tasks" {
+                return .json(statusCode: 200, body: #"{"tasks":[]}"#)
+            }
+            if request.httpMethod == "GET", path == "/v1/conversations/\(conversationID)/messages" {
+                if failMessagesWith503.read() {
+                    return .json(statusCode: 503, body: "{}")
+                }
+                return .json(statusCode: 200, body: """
+                {
+                  "conversation_id":"\(conversationID)",
+                  "transcript_epoch":0,
+                  "messages":[
+                    {"message_id":"\(oldMsgID)","sequence":1,"created_at":"2026-12-01T09:00:00Z","kind":"ember","text":"Deleted epoch-0 message","model_label":"deepseek-chat","simulated":false}
+                  ],
+                  "next_after":1,
+                  "has_more":false
+                }
+                """)
+            }
+            return .json(statusCode: 404, body: "{}")
+        }
+
+        let first = try makeHostSetup(directory: directory, bootstrapResults: [.success(AuthFixture.me(transcriptEpoch: 0))])
+        await first.model.start()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: first.cache.fileURL.path))
+
+        // Cloud advances transcriptEpoch to 1, then /messages returns 503.
+        failMessagesWith503.modify { $0 = true }
+        let second = try makeHostSetup(directory: directory, bootstrapResults: [.success(AuthFixture.me(transcriptEpoch: 1))])
+        XCTAssertEqual(second.model.snapshot?.messages.count, 1)
+
+        await second.model.start()
+        XCTAssertNil(
+            second.model.snapshot,
+            "Stale epoch-0 snapshot must be discarded immediately once GET /v1/me reports epoch 1"
+        )
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: second.cache.fileURL.path),
+            "Stale epoch-0 disk cache must be cleared immediately on bootstrap epoch mismatch"
+        )
+    }
+
+    func testPartiallyMalformedMessageInsideCacheEnvelopeFailsOpenAsCacheMiss() throws {
+        let directory = makeTempDirectory()
+        let cache = LiveConversationSnapshotCache(directory: directory)
+        let profile = AuthFixture.me(transcriptEpoch: 0)
+        let convID = ConversationID(rawValue: profile.conversation.conversationID)
+        let snapshot = ConversationSnapshot(
+            conversation: Conversation(
+                id: convID,
+                createdAt: profile.conversation.createdAt,
+                updatedAt: profile.conversation.updatedAt
+            ),
+            messages: [
+                ConversationMessage(
+                    id: MessageID(rawValue: UUID()),
+                    conversationID: convID,
+                    sequence: 1,
+                    createdAt: Date(timeIntervalSince1970: 1_760_000_000),
+                    kind: .user(text: "Valid message")
+                ),
+            ],
+            assistantTurns: []
+        )
+        cache.save(
+            profile: profile,
+            snapshot: snapshot,
+            highestSequence: 1,
+            webEvidenceScannedThroughSequence: 1,
+            hasConfirmedWebEvidenceEndpoint: true
+        )
+
+        // Tamper with one message's sequence to 0 (invalid) while keeping valid JSON structure.
+        let raw = try String(contentsOf: cache.fileURL, encoding: .utf8)
+        let tampered = raw.replacingOccurrences(of: "\"sequence\":1", with: "\"sequence\":0")
+        XCTAssertNotEqual(raw, tampered)
+        try Data(tampered.utf8).write(to: cache.fileURL, options: .atomic)
+
+        XCTAssertNil(
+            cache.loadWarmStartSynchronously(for: profile.consumerID),
+            "Cache envelope containing an invalid message must fail open as a cache miss"
+        )
+    }
+
     // MARK: - Helpers
 
     private func makeHostSetup(
@@ -597,7 +951,7 @@ final class LiveConversationInstantColdLaunchTests: XCTestCase {
         bootstrapResults: [Result<EmberMeDTO, AuthError>]? = nil,
         storedRecord: EmberSessionRecord? = AuthFixture.record(),
         isFenceArmed: Bool = false
-    ) throws -> (model: LiveConversationHostModel, cache: LiveConversationSnapshotCache) {
+    ) throws -> (model: LiveConversationHostModel, repository: LiveConversationRepository, cache: LiveConversationSnapshotCache) {
         let session = StubSession.make()
         sessions.append(session)
         let api = FakeEmberSessionAPI()
@@ -647,7 +1001,7 @@ final class LiveConversationInstantColdLaunchTests: XCTestCase {
             onClearLocalCache: { cache.clear() }
         )
         models.append(model)
-        return (model, cache)
+        return (model, repository, cache)
     }
 
     private func makeTempDirectory() -> URL {

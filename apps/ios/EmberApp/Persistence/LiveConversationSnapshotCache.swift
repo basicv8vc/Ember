@@ -180,6 +180,8 @@ private extension LiveConversationSnapshotCache {
                 )
             )
             let domainMessages = messages.compactMap { $0.toDomain(conversationID: convID) }
+            // Fail open rather than silently dropping a malformed message while keeping highestSequence.
+            guard domainMessages.count == messages.count else { return nil }
             var domainEvidence: [MessageID: WebEvidence] = [:]
             domainEvidence.reserveCapacity(webEvidenceByMessageID.count)
             for (rawID, cached) in webEvidenceByMessageID {

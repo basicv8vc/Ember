@@ -11,6 +11,8 @@ protocol LiveConversationServiceProtocol: Sendable {
     func bootstrap() async throws -> EmberMeDTO
     func load() async throws -> ConversationSnapshot
     func recoverAfterRelaunch() async throws -> ConversationSnapshot
+    func recoverAfterRelaunch(includeWebEvidence: Bool) async throws -> ConversationSnapshot
+    func hydrateWebEvidence(for snapshot: ConversationSnapshot) async throws -> ConversationSnapshot
     func pending() async throws -> LiveConversationJournal.Pending?
     func discardPending() async throws
     func activeTurn() async throws -> LiveConversationJournal.Turn?
@@ -38,6 +40,14 @@ extension LiveConversationServiceProtocol {
     func finishTurnFromStream(_ turn: LiveB1Turn) async {}
 
     func discardPending() async throws {}
+
+    func recoverAfterRelaunch(includeWebEvidence: Bool) async throws -> ConversationSnapshot {
+        try await recoverAfterRelaunch()
+    }
+
+    func hydrateWebEvidence(for snapshot: ConversationSnapshot) async throws -> ConversationSnapshot {
+        snapshot
+    }
 }
 
 protocol LiveAuthControlling: Sendable {

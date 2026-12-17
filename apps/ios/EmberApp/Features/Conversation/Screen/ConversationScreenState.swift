@@ -68,6 +68,7 @@ struct ConversationScreenState {
     var emptyState: ConversationEmptyStateConfiguration? = nil
     var showsEmptyState = true
     var isLoading = false
+    var isSyncingInBackground = false
     var isSubmitting = false
     var isStopping = false
     var streamingReplyText: String? = nil

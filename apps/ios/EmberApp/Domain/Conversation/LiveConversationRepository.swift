@@ -5,8 +5,17 @@ import Foundation
 actor LiveConversationRepository {
     private let client: LiveB1ConversationClient
     private let journal: LiveConversationJournal
+    private let snapshotCache: LiveConversationSnapshotCache?
     private let supportsStreaming: Bool
     private let now: @Sendable () -> Date
+
+    private struct TranscriptCacheState {
+        let consumerID: UUID
+        let conversationID: UUID
+        let transcriptEpoch: Int
+        var highestSequence: Int
+        var messages: [ConversationMessage]
+    }
 
     private struct WebEvidenceCacheState {
         let conversationID: UUID
@@ -18,30 +27,83 @@ actor LiveConversationRepository {
 
     private var profile: EmberMeDTO?
     private var nextTurnPoll: [UUID: Date] = [:]
+    private var transcriptCache: TranscriptCacheState?
     private var webEvidenceCache: WebEvidenceCacheState?
 
     init(client: LiveB1ConversationClient,
          journal: LiveConversationJournal,
+         snapshotCache: LiveConversationSnapshotCache? = nil,
+         initialWarmStart: LiveConversationWarmStart? = nil,
          supportsStreaming: Bool = false,
          now: @escaping @Sendable () -> Date = { Date() }) {
         self.client = client
         self.journal = journal
+        self.snapshotCache = snapshotCache
         self.supportsStreaming = supportsStreaming
         self.now = now
+        if let warmStart = initialWarmStart {
+            self.transcriptCache = TranscriptCacheState(
+                consumerID: warmStart.profile.consumerID,
+                conversationID: warmStart.profile.conversation.conversationID,
+                transcriptEpoch: warmStart.transcriptEpoch,
+                highestSequence: warmStart.highestSequence,
+                messages: warmStart.snapshot.messages
+            )
+            self.webEvidenceCache = WebEvidenceCacheState(
+                conversationID: warmStart.profile.conversation.conversationID,
+                transcriptEpoch: warmStart.transcriptEpoch,
+                scannedThroughSequence: warmStart.webEvidenceScannedThroughSequence,
+                hasConfirmedEndpoint: warmStart.hasConfirmedWebEvidenceEndpoint,
+                evidenceByMessageID: warmStart.snapshot.webEvidenceByMessageID
+            )
+        }
     }
 
     func bootstrap() async throws -> EmberMeDTO {
         let result = try await client.bootstrap()
         try await journal.bind(consumerID: result.consumerID)
+        if let cached = transcriptCache, cached.consumerID != result.consumerID {
+            transcriptCache = nil
+            webEvidenceCache = nil
+        }
         profile = result
         return result
     }
 
     func load() async throws -> ConversationSnapshot {
+        try await load(includeWebEvidence: true)
+    }
+
+    func load(includeWebEvidence: Bool) async throws -> ConversationSnapshot {
         let me = try await ensureProfile()
         let id = ConversationID(rawValue: me.conversation.conversationID)
-        var all: [LiveB1Message] = []
-        var after = 0
+        let useIncrementalSync = snapshotCache != nil
+
+        if useIncrementalSync, transcriptCache == nil, let warmStart = snapshotCache?.loadWarmStartSynchronously(for: me.consumerID) {
+            seedCaches(from: warmStart)
+        }
+
+        let baseMessages: [ConversationMessage]
+        var after: Int
+        if useIncrementalSync,
+           let cached = transcriptCache,
+           cached.consumerID == me.consumerID,
+           cached.conversationID == id.rawValue,
+           cached.transcriptEpoch == me.conversation.transcriptEpoch {
+            baseMessages = cached.messages
+            after = cached.highestSequence
+        } else {
+            if transcriptCache != nil {
+                transcriptCache = nil
+            }
+            if webEvidenceCache?.conversationID != id.rawValue || webEvidenceCache?.transcriptEpoch != me.conversation.transcriptEpoch {
+                webEvidenceCache = nil
+            }
+            baseMessages = []
+            after = 0
+        }
+
+        var fetched: [LiveB1Message] = []
         var pages = 0
         while true {
             let page = try await client.page(conversationID: id.rawValue, after: after, limit: 100)
@@ -50,32 +112,154 @@ actor LiveConversationRepository {
                   page.messages.first.map({ $0.sequence > after }) ?? true else {
                 throw LiveB1Failure.staleEpoch
             }
-            all.append(contentsOf: page.messages)
+            fetched.append(contentsOf: page.messages)
             pages += 1
+            after = page.nextAfter
             if !page.hasMore { break }
             guard !page.messages.isEmpty, pages < 200 else {
                 throw LiveB1Failure.invalidResponse
             }
-            after = page.nextAfter
         }
+
+        let mergedMessages = Self.mergeMessages(
+            base: baseMessages,
+            appending: fetched.map { $0.domainMessage(conversationID: id) }
+        )
+        let highestSequence = max(after, mergedMessages.last?.sequence ?? 0)
+        if useIncrementalSync {
+            transcriptCache = TranscriptCacheState(
+                consumerID: me.consumerID,
+                conversationID: id.rawValue,
+                transcriptEpoch: me.conversation.transcriptEpoch,
+                highestSequence: highestSequence,
+                messages: mergedMessages
+            )
+        }
+
         let conversation = Conversation(id: id,
             createdAt: me.conversation.createdAt, updatedAt: me.conversation.updatedAt)
-        let highestSequence = all.map(\.sequence).max() ?? 0
-        let webEvidenceByMessageID = if all.isEmpty {
-            resetWebEvidenceCache(conversationID: id.rawValue, expectedEpoch: me.conversation.transcriptEpoch)
-        } else {
-            await loadWebEvidence(
+        let webEvidenceByMessageID: [MessageID: WebEvidence]
+        if mergedMessages.isEmpty {
+            webEvidenceByMessageID = resetWebEvidenceCache(
+                conversationID: id.rawValue,
+                expectedEpoch: me.conversation.transcriptEpoch
+            )
+        } else if includeWebEvidence {
+            webEvidenceByMessageID = await loadWebEvidence(
                 conversationID: id.rawValue,
                 expectedEpoch: me.conversation.transcriptEpoch,
                 highestMessageSequence: highestSequence
             )
+        } else {
+            webEvidenceByMessageID = cachedWebEvidence(
+                conversationID: id.rawValue,
+                expectedEpoch: me.conversation.transcriptEpoch
+            )
         }
-        return ConversationSnapshot(
+
+        let snapshot = ConversationSnapshot(
             conversation: conversation,
-            messages: all.map { $0.domainMessage(conversationID: id) },
+            messages: mergedMessages,
             assistantTurns: [],
             webEvidenceByMessageID: webEvidenceByMessageID
         )
+        persistSnapshotCache(profile: me, snapshot: snapshot, highestSequence: highestSequence)
+        return snapshot
+    }
+
+    func hydrateWebEvidence(for snapshot: ConversationSnapshot) async throws -> ConversationSnapshot {
+        let me = try await ensureProfile()
+        guard snapshot.conversation.id.rawValue == me.conversation.conversationID,
+              !snapshot.messages.isEmpty else {
+            return snapshot
+        }
+        let highestSequence = max(
+            transcriptCache?.highestSequence ?? 0,
+            snapshot.messages.map(\.sequence).max() ?? 0
+        )
+        let evidence = await loadWebEvidence(
+            conversationID: me.conversation.conversationID,
+            expectedEpoch: me.conversation.transcriptEpoch,
+            highestMessageSequence: highestSequence
+        )
+        let hydrated = ConversationSnapshot(
+            conversation: snapshot.conversation,
+            messages: snapshot.messages,
+            assistantTurns: snapshot.assistantTurns,
+            webEvidenceByMessageID: evidence
+        )
+        persistSnapshotCache(profile: me, snapshot: hydrated, highestSequence: highestSequence)
+        return hydrated
+    }
+
+    private func seedCaches(from warmStart: LiveConversationWarmStart) {
+        transcriptCache = TranscriptCacheState(
+            consumerID: warmStart.profile.consumerID,
+            conversationID: warmStart.profile.conversation.conversationID,
+            transcriptEpoch: warmStart.transcriptEpoch,
+            highestSequence: warmStart.highestSequence,
+            messages: warmStart.snapshot.messages
+        )
+        webEvidenceCache = WebEvidenceCacheState(
+            conversationID: warmStart.profile.conversation.conversationID,
+            transcriptEpoch: warmStart.transcriptEpoch,
+            scannedThroughSequence: warmStart.webEvidenceScannedThroughSequence,
+            hasConfirmedEndpoint: warmStart.hasConfirmedWebEvidenceEndpoint,
+            evidenceByMessageID: warmStart.snapshot.webEvidenceByMessageID
+        )
+    }
+
+    private func cachedWebEvidence(
+        conversationID: UUID,
+        expectedEpoch: Int
+    ) -> [MessageID: WebEvidence] {
+        guard let cache = webEvidenceCache,
+              cache.conversationID == conversationID,
+              cache.transcriptEpoch == expectedEpoch else {
+            return [:]
+        }
+        return cache.evidenceByMessageID
+    }
+
+    private func persistSnapshotCache(
+        profile: EmberMeDTO,
+        snapshot: ConversationSnapshot,
+        highestSequence: Int
+    ) {
+        guard let snapshotCache else { return }
+        let evidenceMatches = webEvidenceCache?.conversationID == profile.conversation.conversationID
+            && webEvidenceCache?.transcriptEpoch == profile.conversation.transcriptEpoch
+        let scannedThrough = evidenceMatches ? (webEvidenceCache?.scannedThroughSequence ?? 0) : 0
+        let hasConfirmed = evidenceMatches ? (webEvidenceCache?.hasConfirmedEndpoint ?? false) : false
+        snapshotCache.save(
+            profile: profile,
+            snapshot: snapshot,
+            highestSequence: highestSequence,
+            webEvidenceScannedThroughSequence: scannedThrough,
+            hasConfirmedWebEvidenceEndpoint: hasConfirmed
+        )
+    }
+
+    private static func mergeMessages(
+        base: [ConversationMessage],
+        appending incoming: [ConversationMessage]
+    ) -> [ConversationMessage] {
+        guard !incoming.isEmpty else { return base }
+        guard !base.isEmpty else { return incoming }
+        var bySequence: [Int: ConversationMessage] = [:]
+        bySequence.reserveCapacity(base.count + incoming.count)
+        for message in base {
+            bySequence[message.sequence] = message
+        }
+        for message in incoming {
+            bySequence[message.sequence] = message
+        }
+        return bySequence.values.sorted { lhs, rhs in
+            if lhs.sequence != rhs.sequence {
+                return lhs.sequence < rhs.sequence
+            }
+            return lhs.id.rawValue.uuidString < rhs.id.rawValue.uuidString
+        }
     }
 
     private func resetWebEvidenceCache(conversationID: UUID, expectedEpoch: Int) -> [MessageID: WebEvidence] {
@@ -153,6 +337,10 @@ actor LiveConversationRepository {
 
     /// On every launch, reconcile an unresolved durable intent before enabling a new send.
     func recoverAfterRelaunch() async throws -> ConversationSnapshot {
+        try await recoverAfterRelaunch(includeWebEvidence: true)
+    }
+
+    func recoverAfterRelaunch(includeWebEvidence: Bool) async throws -> ConversationSnapshot {
         _ = try await ensureProfile()
         if try await pending() != nil {
             _ = try await reconcilePending()
@@ -160,7 +348,7 @@ actor LiveConversationRepository {
         if try await activeTurn() != nil {
             _ = try await pollActiveTurn()
         }
-        return try await load()
+        return try await load(includeWebEvidence: includeWebEvidence)
     }
 
     func pending() async throws -> LiveConversationJournal.Pending? {
@@ -311,8 +499,10 @@ actor LiveConversationRepository {
 
     func clearOnLogout() async {
         try? await journal.reset()
+        snapshotCache?.clear()
         profile = nil
         nextTurnPoll.removeAll()
+        transcriptCache = nil
         webEvidenceCache = nil
     }
 

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Preference key reporting the `+` trigger button's bounds so the Hielo-inspired morphing menu
-/// can bloom directly out of the `+` circle in screen coordinates using 100% public SwiftUI APIs.
+/// can bloom directly out of the `+` trigger in screen coordinates using 100% public SwiftUI APIs.
 struct ConversationAttachmentButtonAnchorKey: PreferenceKey {
     static let defaultValue: Anchor<CGRect>? = nil
 
@@ -251,22 +251,16 @@ struct ConversationComposer: View {
     }
 
     private var floatingComposerBar: some View {
-        EmberGlassGroup(spacing: 10) {
-            HStack(alignment: .bottom, spacing: 10) {
-                if onPickAttachment != nil && !isExpandedComposer && !isVoiceCaptureActive {
-                    attachmentTriggerButton
-                }
-
-                if isVoiceCaptureActive {
-                    voiceRecordingPill
-                } else {
-                    composerInputPill
-                }
+        Group {
+            if isVoiceCaptureActive {
+                voiceRecordingPill
+            } else {
+                composerInputPill
             }
-            .frame(maxWidth: 680)
-            .animation(reduceMotion ? nil : ConversationComposerMotion.pillSpring, value: isExpandedComposer)
-            .animation(reduceMotion ? nil : ConversationComposerMotion.pillSpring, value: voiceRecordingState)
         }
+        .frame(maxWidth: 680)
+        .animation(reduceMotion ? nil : ConversationComposerMotion.pillSpring, value: isExpandedComposer)
+        .animation(reduceMotion ? nil : ConversationComposerMotion.pillSpring, value: voiceRecordingState)
     }
 
     private var voiceRecordingPill: some View {
@@ -369,7 +363,7 @@ struct ConversationComposer: View {
         return String(format: "%d:%02d", mins, secs)
     }
 
-    private var expandedAttachmentTriggerButton: some View {
+    private var attachmentTriggerButton: some View {
         Button {
             isAttachmentMenuPresented.toggle()
         } label: {
@@ -378,37 +372,11 @@ struct ConversationComposer: View {
                 .foregroundStyle(.primary)
                 .frame(width: 36, height: 36)
                 .anchorPreference(key: ConversationAttachmentButtonAnchorKey.self, value: .bounds) { $0 }
-                .frame(minWidth: EmberDesignTokens.minTapTarget, minHeight: 38)
+                .frame(minWidth: EmberDesignTokens.minTapTarget, minHeight: EmberDesignTokens.minTapTarget)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .opacity(hidesAttachmentTrigger ? 0 : (canOpenAttachmentMenu ? 1 : 0.45))
-        .allowsHitTesting(!hidesAttachmentTrigger)
-        .disabled(!canOpenAttachmentMenu)
-        .accessibilityLabel(Text("conversation.composer.attach_file", tableName: "Conversation"))
-        .accessibilityHint(Text("conversation.composer.attachment_menu.open_hint", tableName: "Conversation"))
-        .accessibilityValue(
-            canAttachMore
-                ? Text(verbatim: "")
-                : Text("conversation.composer.attachment_menu.file_limit_reached", tableName: "Conversation")
-        )
-        .accessibilityIdentifier("conversation-attach-file")
-    }
-
-    private var attachmentTriggerButton: some View {
-        Button {
-            isAttachmentMenuPresented.toggle()
-        } label: {
-            Image(systemName: "plus")
-                .font(.system(size: 19, weight: .medium))
-                .foregroundStyle(.primary)
-                .frame(width: 46, height: 46)
-                .emberGlassCircleSurface(interactive: true)
-                .anchorPreference(key: ConversationAttachmentButtonAnchorKey.self, value: .bounds) { $0 }
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        // Hide the underlying glass source while the morphed popover owns this spot.
+        // Hide the underlying trigger while the morphed popover owns this spot.
         .opacity(hidesAttachmentTrigger ? 0 : (canOpenAttachmentMenu ? 1 : 0.45))
         .allowsHitTesting(!hidesAttachmentTrigger)
         .disabled(!canOpenAttachmentMenu)
@@ -423,8 +391,14 @@ struct ConversationComposer: View {
     }
 
     private var composerInputPill: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let showsLeadingAttachment = onPickAttachment != nil && !isExpandedComposer
+        return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .bottom, spacing: 2) {
+                if showsLeadingAttachment {
+                    attachmentTriggerButton
+                        .padding(.leading, 2)
+                }
+
                 TextField(
                     String(localized: "conversation.composer.placeholder", table: "Conversation"),
                     text: $draft,
@@ -436,7 +410,7 @@ struct ConversationComposer: View {
                 .focused(focused)
                 .submitLabel(.send)
                 .onSubmit(sendIfPossible)
-                .padding(.leading, 16)
+                .padding(.leading, showsLeadingAttachment ? 0 : 16)
                 .padding(.trailing, isExpandedComposer ? 16 : 0)
                 .padding(.top, isExpandedComposer ? 13 : 11)
                 .padding(.bottom, isExpandedComposer ? 8 : 11)
@@ -457,7 +431,7 @@ struct ConversationComposer: View {
             if isExpandedComposer {
                 HStack(alignment: .center, spacing: 4) {
                     if onPickAttachment != nil {
-                        expandedAttachmentTriggerButton
+                        attachmentTriggerButton
                     }
 
                     Spacer(minLength: 8)
@@ -468,8 +442,8 @@ struct ConversationComposer: View {
 
                     trailingActionButton
                 }
-                .padding(.horizontal, 6)
-                .padding(.bottom, 5)
+                .padding(.horizontal, 2)
+                .padding(.bottom, 2)
             }
         }
         .frame(minHeight: 46)
@@ -810,7 +784,7 @@ struct ConversationComposer: View {
     }
 }
 
-/// Morphs the `+` Liquid Glass circle directly into a sleek Hielo-style floating menu card
+/// Morphs the `+` attachment trigger directly into a sleek Hielo-style floating menu card
 /// and back again on tap outside, action selection, or swipe-down drag.
 struct ConversationAttachmentPopoverOverlay: View {
     @Binding var isPresented: Bool
@@ -1232,40 +1206,7 @@ private struct ComposerMenuRowButtonStyle: ButtonStyle {
     }
 }
 
-private struct EmberGlassGroup<Content: View>: View {
-    let spacing: CGFloat
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        if #available(iOS 26.0, *) {
-            GlassEffectContainer(spacing: spacing) {
-                content()
-            }
-        } else {
-            content()
-        }
-    }
-}
-
 private extension View {
-    @ViewBuilder
-    func emberGlassCircleSurface(interactive: Bool = true) -> some View {
-        if #available(iOS 26.0, *) {
-            let glass = interactive ? Glass.regular.interactive() : Glass.regular
-            self
-                .glassEffect(glass, in: Circle())
-                .shadow(color: Color.black.opacity(0.08), radius: 8, x: 0, y: 3)
-        } else {
-            self
-                .background(.ultraThinMaterial, in: Circle())
-                .background(EmberDesignTokens.cardBackground.opacity(0.48), in: Circle())
-                .overlay {
-                    Circle().strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.75)
-                }
-                .shadow(color: Color.black.opacity(0.09), radius: 8, x: 0, y: 3)
-        }
-    }
-
     @ViewBuilder
     func emberGlassRoundedSurface(
         cornerRadius: CGFloat,

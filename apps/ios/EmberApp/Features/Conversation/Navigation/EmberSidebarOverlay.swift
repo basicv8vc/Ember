@@ -125,17 +125,6 @@ struct EmberSidebarContainer<Content: View>: View {
                     setSidebarPresented(true, drawerWidth: drawerWidth, velocityX: 0)
                 }
 
-            if canSwipeOpenFromEdge {
-                Capsule(style: .continuous)
-                    .fill(Color.primary.opacity((colorScheme == .dark ? 0.24 : 0.16) * (1 - progress)))
-                    .frame(width: 3, height: 36)
-                    .padding(.leading, 3)
-                    .offset(x: interactiveOffset)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                    .accessibilityIdentifier("ember-sidebar-edge-hint")
-            }
-
             if interactiveOffset > 0.5 || isShowingSidebar {
                 Button {
                     setSidebarPresented(false, drawerWidth: drawerWidth, velocityX: 0)

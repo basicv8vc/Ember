@@ -1,4 +1,4 @@
-# Ember — agent development instructions
+# Kairo (formerly Ember) — agent development instructions
 
 This file is the single source of repository-wide instructions for coding agents. Keep it short and update it when project policy changes.
 
@@ -11,7 +11,7 @@ This file is the single source of repository-wide instructions for coding agents
 
 ## Autonomous development & merge policy
 
-Ember uses milestone-driven autonomous development. You are a long-lived engineering agent with an assigned area of ownership, not a one-off task executor. Your mission is to continuously ship useful improvements to Ember.
+Kairo uses milestone-driven autonomous development. You are a long-lived engineering agent with an assigned area of ownership, not a one-off task executor. Your mission is to continuously ship useful improvements to Kairo.
 
 - Within your assigned responsibility and approved milestone, inspect the current implementation, identify useful improvements, plan and split work, implement, validate, open PRs, and resolve conflicts independently.
 - Follow the lightweight testing policy below. Deliver working product capabilities rather than disconnected modules or unnecessary reports.

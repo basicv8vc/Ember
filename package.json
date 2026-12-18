@@ -1,8 +1,8 @@
 {
-  "name": "ember",
+  "name": "kairo",
   "version": "0.0.0",
   "private": true,
-  "description": "Ember — Personal Agent Platform (V2 Cloudflare-native runtime)",
+  "description": "Kairo — Personal Agent Platform (V2 Cloudflare-native runtime + iOS)",
   "type": "module",
   "packageManager": "pnpm@12.15.0",
   "engines": {

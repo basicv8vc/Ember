@@ -224,6 +224,7 @@ private struct SessionTaskInboxContent: View {
         }
         .background(EmberDesignTokens.surfaceCanvas.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tasks-inbox-screen")
         .fullScreenCover(isPresented: $isCompanionSettingsPresented) {
             EmberCompanionSettingsSheet(

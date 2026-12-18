@@ -2547,11 +2547,13 @@ struct LiveConversationHost: View {
                             .opacity(model.selectedTab == .chat ? 1 : 0)
                             .allowsHitTesting(model.selectedTab == .chat)
                             .accessibilityHidden(model.selectedTab != .chat)
+                            .zIndex(model.selectedTab == .chat ? 1 : 0)
 
                         LiveTasksTabView(model: model, presentation: presentation)
                             .opacity(model.selectedTab == .tasks ? 1 : 0)
                             .allowsHitTesting(model.selectedTab == .tasks)
                             .accessibilityHidden(model.selectedTab != .tasks)
+                            .zIndex(model.selectedTab == .tasks ? 1 : 0)
                     }
                     .animation(.easeInOut(duration: 0.2), value: model.selectedTab)
                 }

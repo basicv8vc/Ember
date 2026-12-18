@@ -1,6 +1,6 @@
 import XCTest
 
-/// NAV-02 focused UI checks for the native TabView + interactive edge-swipe sidebar
+/// NAV-02 focused UI checks for the Chat/Tasks root views + interactive edge-swipe sidebar
 /// and accessible menu triggers (P1/P2 review gates).
 @MainActor
 final class EmberSidebarUITests: XCTestCase {
@@ -78,17 +78,20 @@ final class EmberSidebarUITests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(app.otherElements["conversation-home"].waitForExistence(timeout: 12))
-        app.tabBars.buttons["Tasks"].tap()
+        openSidebarByEdgeSwipe(app)
+        let tasksItem = app.buttons["ember-sidebar-tasks"]
+        XCTAssertTrue(tasksItem.waitForExistence(timeout: 5))
+        tasksItem.tap()
         let inbox = app.descendants(matching: .any)["tasks-inbox-screen"]
         XCTAssertTrue(inbox.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["ember-sidebar-open-tasks"].exists, "Tasks toolbar must not show a top-left sidebar toggle button.")
-        XCTAssertTrue(app.buttons["tasks-open-schedules"].exists)
 
-        // P1: Accessible trailing menu opens Sidebar from Tasks root
+        // P1: Accessible trailing menu opens Sidebar and Schedules from Tasks root
         let tasksMenu = app.buttons["tasks-navigation-menu"]
         XCTAssertTrue(tasksMenu.waitForExistence(timeout: 5))
         XCTAssertTrue(tasksMenu.isHittable)
         tasksMenu.tap()
+        XCTAssertTrue(app.buttons["tasks-open-schedules"].waitForExistence(timeout: 5))
         let openFromTasksMenu = app.buttons["tasks-open-sidebar"]
         XCTAssertTrue(openFromTasksMenu.waitForExistence(timeout: 5))
         openFromTasksMenu.tap()
@@ -162,7 +165,7 @@ final class EmberSidebarUITests: XCTestCase {
         openSidebarByEdgeSwipe(app)
         chatItem.tap()
         XCTAssertTrue(app.otherElements["conversation-home"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.tabBars.buttons["Chat"].exists)
+        XCTAssertTrue(app.buttons["conversation-open-sidebar"].waitForExistence(timeout: 5))
 
         openSidebarByEdgeSwipe(app)
         XCTAssertTrue(app.buttons["ember-sidebar-tasks"].waitForExistence(timeout: 5))
@@ -190,9 +193,14 @@ final class EmberSidebarUITests: XCTestCase {
         closeSidebarBySwipeLeft(app)
         waitUntilMissing(chatItem)
 
-        // P2: Drag starting in main content (x > 40pt) must NOT open Sidebar
-        let contentStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.35))
-        let contentEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: 0.35))
+        // P2: Drag starting in main content (x > 40pt) must NOT open Sidebar.
+        // Anchor on a non-tappable user message bubble so the horizontal drag does not
+        // accidentally tap a task/outcome card button and push TaskDetailView.
+        let nonTappableMessage = app.staticTexts["You: Also summarize the customer interview transcript when ready."]
+        XCTAssertTrue(nonTappableMessage.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(nonTappableMessage.frame.minX, 40)
+        let contentStart = nonTappableMessage.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5))
+        let contentEnd = nonTappableMessage.coordinate(withNormalizedOffset: CGVector(dx: 0.90, dy: 0.5))
         contentStart.press(forDuration: 0.01, thenDragTo: contentEnd)
         XCTAssertFalse(chatItem.exists, "Drag starting outside 40pt edge zone must not open Sidebar.")
         XCTAssertTrue(app.otherElements["conversation-home"].exists)
